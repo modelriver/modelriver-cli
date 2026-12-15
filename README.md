@@ -174,7 +174,7 @@ modelriver forward --verbose
 
 Like Stripe CLI, receive webhook events directly via WebSocket - no public URL needed.
 
-ModelRiver sends events over this connection for the project's webhooks with delivery **Localhost (CLI)**. Add one in the console (Webhooks > Add webhook > Localhost (CLI)); without it nothing arrives, and `listen` says so when it starts.
+ModelRiver sends events over this connection for the project's webhooks with delivery **Localhost (CLI)**. Add one in the console (Webhooks > Create webhook > Webhook Type: Localhost (CLI)); without it nothing arrives, and `listen` says so when it starts.
 
 ```bash
 # Start listening for webhooks (like `stripe listen`)

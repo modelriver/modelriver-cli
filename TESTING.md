@@ -6,7 +6,7 @@ This guide explains how to test the CLI against the live ModelRiver production e
 
 1. **API Key**: You need a valid API key from [ModelRiver Console](https://console.modelriver.com).
    - Key should start with `mr_live_` or `mr_test_`.
-3. **A CLI webhook** (for Options A and B): in the console, Webhooks > Add webhook > **Localhost (CLI)**. `forward` and `listen` only receive events for webhooks of that type, and warn at startup when the project has none.
+3. **A CLI webhook** (for Options A and B): in the console, Webhooks > Create webhook > Webhook Type: **Localhost (CLI)**. `forward` and `listen` only receive events for webhooks of that type, and warn at startup when the project has none.
 2. **Node.js 22.12 or later** (`node --version`). CLI 2.0 does not run on older Node.
 
 ## Setup (Terminal 1)

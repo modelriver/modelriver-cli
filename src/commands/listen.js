@@ -144,7 +144,7 @@ async function listenCommand(options) {
     Logger.info(`> Local port: ${localPort}`);
     if (cliWebhookMissing) {
       Logger.warning('> This project has no enabled webhook with delivery "Localhost (CLI)", so no events will arrive here.');
-      Logger.warning('> Add one in the ModelRiver console: Webhooks > Add webhook > Localhost (CLI).');
+      Logger.warning('> Add one in the ModelRiver console: Webhooks > Create webhook > Webhook Type: Localhost (CLI).');
     }
     Logger.warning('> Press Ctrl+C to stop forwarding\n');
 
