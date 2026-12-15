@@ -34,6 +34,11 @@ describe('CLI option parsing', () => {
     expect(calls.websocket).toMatchObject({ projectId: 'proj_1', apiKey: 'mr_test_global', workflow: 'wf' });
   });
 
+  it('gives forward the global -k and --api-url', () => {
+    const { calls } = parse('-k', 'mr_test_global', '--api-url', 'https://ai.example.com', 'forward', '-p', '4001');
+    expect(calls.forward).toMatchObject({ apiKey: 'mr_test_global', apiUrl: 'https://ai.example.com', port: '4001' });
+  });
+
   it('accepts --project-id after websocket', () => {
     const { calls } = parse('websocket', '--channel-id', 'abc-123', '--project-id', 'xyz-789');
     expect(calls.websocket).toMatchObject({ channelId: 'abc-123', projectId: 'xyz-789' });

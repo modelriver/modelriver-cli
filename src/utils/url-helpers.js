@@ -136,9 +136,9 @@ function isLocalApiHost(hostname) {
  * Check an API base URL. It must be https, except for localhost,
  * 127.0.0.0/8 and ::1, which may use http.
  *
- * The CLI adds the API path itself (/v1, or /api/v1 off modelriver.com), so a
- * URL saved or given with that path (`http://localhost:4000/api`) is cut back
- * to the base; otherwise requests would go to /api/api/v1/… and be refused.
+ * The CLI adds the API path itself (see apiPathFor), so a URL saved or given
+ * with that path (`http://localhost:4000/api`) is cut back to the base;
+ * otherwise requests would go to /api/api/v1/… and be refused.
  * @param {string} apiUrl
  * @returns {string} the base URL, without a trailing slash or API path
  * @throws {Error} when the URL is invalid or uses http for another host
@@ -147,8 +147,36 @@ function checkApiUrl(apiUrl) {
     return stripApiPath(checkApiUrlScheme(apiUrl));
 }
 
+const API_PATH_SUFFIX = /\/(?:api\/v1|api|v1)\/?$/;
+
 function stripApiPath(apiUrl) {
-    return apiUrl.replace(/\/(?:api\/v1|api|v1)\/?$/, '').replace(/\/$/, '');
+    return apiUrl.replace(API_PATH_SUFFIX, '').replace(/\/$/, '');
+}
+
+/**
+ * The path ModelRiver's API is served under, for an API URL as the user gave
+ * it. A server built for production (api.modelriver.com, staging, every
+ * self-hosted install) serves /v1; a development server (`mix phx.server`)
+ * serves /api/v1.
+ *
+ * - A URL that ends in the path says which: `/v1`, or `/api/v1` (or `/api`).
+ * - Otherwise localhost, 127.0.0.0/8 and ::1 mean a development server, and
+ *   any other host a production one. A self-hosted install on localhost is
+ *   reached with `http://localhost:<port>/v1`.
+ * @param {string} apiUrl
+ * @returns {"/v1"|"/api/v1"}
+ */
+function apiPathFor(apiUrl) {
+    let url;
+    try {
+        url = new URL(apiUrl);
+    } catch (error) {
+        return '/v1';
+    }
+    const path = url.pathname.replace(/\/$/, '');
+    if (/\/api(?:\/v1)?$/.test(path)) return '/api/v1';
+    if (/\/v1$/.test(path)) return '/v1';
+    return isLoopbackHost(url.hostname) ? '/api/v1' : '/v1';
 }
 
 function checkApiUrlScheme(apiUrl) {
@@ -237,6 +265,8 @@ function checkWebSocketUrl(websocketUrl) {
 module.exports = {
     normalizeWebhookUrl,
     checkApiUrl,
+    checkApiUrlScheme,
+    apiPathFor,
     checkWebSocketUrl,
     normalizeWebSocketUrl,
     isLoopbackHost,

@@ -2,6 +2,7 @@ const ApiClient = require('../lib/api-client');
 const Logger = require('../utils/logger');
 const Formatter = require('../utils/formatter');
 const { maskSecret } = require('../utils/secrets');
+const { logApiError } = require('../utils/api-errors');
 
 async function triggerCommand(options) {
   const { workflow, message, payload, webhookUrl, apiKey, apiUrl, printChannel, showSecret } = options;
@@ -11,10 +12,11 @@ async function triggerCommand(options) {
     process.exit(1);
   }
 
+  let spinner = null;
   try {
     const apiClient = new ApiClient(apiKey, apiUrl);
 
-    const spinner = Logger.spinner('Sending async request...');
+    spinner = Logger.spinner('Sending async request...');
     spinner.start();
 
     const requestPayload = payload
@@ -35,6 +37,23 @@ async function triggerCommand(options) {
       process.exit(1);
     }
 
+    // The webhook goes first, so this request's response is delivered to it.
+    let webhookResponse = null;
+    if (webhookUrl) {
+      spinner.text = 'Creating webhook...';
+      try {
+        webhookResponse = await apiClient.createWebhook({
+          url: webhookUrl,
+          description: 'CLI test webhook'
+        });
+      } catch (error) {
+        spinner.fail('Failed to create webhook; the request was not sent');
+        logApiError(Logger, error);
+        process.exit(1);
+      }
+      spinner.text = 'Sending async request...';
+    }
+
     const response = await apiClient.createAsyncRequest(requestPayload);
 
     spinner.succeed('Async request created');
@@ -50,30 +69,17 @@ async function triggerCommand(options) {
       }));
     }
 
-    if (webhookUrl) {
-      Logger.section('Creating Webhook');
-      const webhookSpinner = Logger.spinner('Creating webhook...');
-      webhookSpinner.start();
-
-      try {
-        const webhookResponse = await apiClient.createWebhook({
-          url: webhookUrl,
-          description: 'CLI test webhook'
-        });
-
-        webhookSpinner.succeed('Webhook created');
-        Logger.success(`\n> Webhook ID: ${webhookResponse.id}`);
-        if (showSecret) {
-          Logger.warning(`> Secret: ${webhookResponse.secret}`);
-          Logger.warning('> Save this secret - it won\'t be shown again!');
-        } else {
-          Logger.warning(`> Secret: ${maskSecret(webhookResponse.secret)} (hidden; run with --show-secret to print it once)`);
-        }
-        Logger.info(`\n> Response will be sent to: ${webhookUrl}`);
-      } catch (error) {
-        webhookSpinner.fail('Failed to create webhook');
-        Logger.error(error.response?.data?.error || error.message);
+    if (webhookResponse) {
+      Logger.section('Webhook');
+      Logger.success(`\n> Webhook ID: ${webhookResponse.id}`);
+      if (showSecret) {
+        Logger.warning(`> Secret: ${webhookResponse.secret}`);
+        Logger.warning('> Save this secret - it won\'t be shown again!');
+      } else {
+        Logger.warning(`> Secret: ${maskSecret(webhookResponse.secret)} (hidden; run with --show-secret to print it once)`);
       }
+      Logger.info(`\n> Response will be sent to: ${webhookUrl}`);
+      Logger.warning('> The webhook stays registered: it receives every response of this project until you delete it in the ModelRiver console (Webhooks).');
     } else {
       Logger.info('\n> Use --webhook-url to automatically receive responses via webhook');
       Logger.info('> Or use "modelriver websocket" to connect and receive responses');
@@ -81,10 +87,8 @@ async function triggerCommand(options) {
     }
 
   } catch (error) {
-    Logger.error(error.response?.data?.error || error.message);
-    if (error.response?.data?.details) {
-      Logger.error(`Details: ${error.response.data.details}`);
-    }
+    if (spinner && spinner.isSpinning) spinner.fail('Async request failed');
+    logApiError(Logger, error);
     process.exit(1);
   }
 }

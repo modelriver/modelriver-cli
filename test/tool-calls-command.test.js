@@ -215,7 +215,7 @@ describe('modelriver websocket: approvals (end to end)', () => {
     expect(output).toContain('order_id: 1041');
     expect(output).toContain('modelriver tools approve tc_9 --end-user user_812');
     expect(output).toContain('modelriver tools reject tc_9 --end-user user_812');
-    expect(output).toContain('cancel_order (call tc_9): approved; it runs now');
+    expect(output).toContain('cancel_order (call tc_9): approved; it runs once no call in this round still waits for a decision');
     expect(output).toContain('Response received');
     expect(output).toContain('Cancelled.');
   }, 15000);

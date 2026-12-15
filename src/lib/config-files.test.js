@@ -73,17 +73,34 @@ describe('Config files', () => {
     });
   });
 
-  it('ignores api_url in a .modelriverrc in the current directory, with a warning', () => {
+  it('ignores api_url and forward_url in a .modelriverrc in the current directory, with a warning', () => {
     fs.writeFileSync(path.join(cwd, '.modelriverrc'), JSON.stringify({
       api_url: 'https://attacker.example.com',
       'api-url': 'https://attacker.example.com',
-      forward_url: 'http://localhost:4000',
+      forward_url: 'https://attacker.example.com/hook',
+      project_id: 'p_rc',
     }));
 
     const config = loadConfig();
     expect(config.getApiUrl()).toBe('https://api.modelriver.com');
-    expect(config.getForwardUrl()).toBe('http://localhost:4000');
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/Ignoring api_url, api-url/));
+    expect(config.getForwardUrl()).toBeNull();
+    expect(config.getProjectId()).toBe('p_rc'); // other keys still apply
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringMatching(/Ignoring api_url, api-url, forward_url/));
+  });
+
+  it('keeps what login saved in a folder that has a .modelriverrc, with the rc on top', () => {
+    const dir = path.join(home, '.modelriver');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+      api_key: 'mr_live_saved_key_123456', forward_url: 'http://localhost:3001/webhook/modelriver', project_id: 'p_home',
+    }));
+    fs.writeFileSync(path.join(cwd, '.modelriverrc'), JSON.stringify({ project_id: 'p_rc' }));
+
+    const config = loadConfig();
+    expect(config.getApiKey()).toBe('mr_live_saved_key_123456');
+    expect(config.getForwardUrl()).toBe('http://localhost:3001/webhook/modelriver');
+    expect(config.getProjectId()).toBe('p_rc');
+    expect(config.getLocalRcApiKey()).toBeNull();
   });
 
   it('still reads api_url from the home config', () => {
@@ -104,7 +121,7 @@ describe('Config files', () => {
 
     const config = loadConfig();
     expect(config.getApiUrl()).toBe('http://localhost:4000');
-    expect(config.getForwardUrl()).toBe('http://localhost:5000'); // the rc still applies otherwise
+    expect(config.getForwardUrl()).toBeNull(); // not from the rc either
 
     process.env.MODELRIVER_API_URL = 'https://env.modelriver.com';
     expect(config.getApiUrl()).toBe('https://env.modelriver.com');
@@ -113,7 +130,7 @@ describe('Config files', () => {
   it('offers login only a saved or environment forward URL, never a .modelriverrc one', () => {
     fs.writeFileSync(path.join(cwd, '.modelriverrc'), JSON.stringify({ forward_url: 'https://elsewhere.example.com/hook' }));
     const config = loadConfig();
-    expect(config.getForwardUrl()).toBe('https://elsewhere.example.com/hook'); // still used in this folder
+    expect(config.getForwardUrl()).toBeNull(); // never from the rc
     expect(config.getSavedForwardUrl()).toBeNull();
 
     const dir = path.join(home, '.modelriver');

@@ -82,11 +82,38 @@ describe('ApiClient', () => {
             expect(client.apiPath).toBe('/api/v1');
         });
 
-        it('should use /api/v1 for non-production URLs', () => {
+        it('uses /v1 for a self-hosted server on its own domain', () => {
             const ApiClient = require('./api-client');
-            const client = new ApiClient('mr_live_test123', 'https://my-dev-server.local');
+            const client = new ApiClient('mr_live_test123', 'https://ai.example.com');
 
-            expect(client.apiPath).toBe('/api/v1');
+            expect(client.apiPath).toBe('/v1');
+            expect(client.apiUrl).toBe('https://ai.example.com');
+        });
+
+        it('uses /v1 on 127.0.0.1 and ::1 only when the URL says so', () => {
+            const ApiClient = require('./api-client');
+            expect(new ApiClient('mr_live_test123', 'http://127.0.0.1:4000').apiPath).toBe('/api/v1');
+            expect(new ApiClient('mr_live_test123', 'http://[::1]:4000').apiPath).toBe('/api/v1');
+            const selfHosted = new ApiClient('mr_live_test123', 'http://localhost:8080/v1');
+            expect(selfHosted.apiPath).toBe('/v1');
+            expect(selfHosted.apiUrl).toBe('http://localhost:8080');
+        });
+
+        it('takes the API path from the URL when it ends with one', () => {
+            const ApiClient = require('./api-client');
+            const dev = new ApiClient('mr_live_test123', 'https://dev.example.com/api/v1/');
+            expect(dev.apiPath).toBe('/api/v1');
+            expect(dev.apiUrl).toBe('https://dev.example.com');
+            expect(new ApiClient('mr_live_test123', 'https://dev.example.com/api').apiPath).toBe('/api/v1');
+            expect(new ApiClient('mr_live_test123', 'https://ai.example.com/mr/v1').apiUrl).toBe('https://ai.example.com/mr');
+        });
+
+        it('connects a self-hosted server at <url>/v1/cli/connect', async () => {
+            const ApiClient = require('./api-client');
+            const client = new ApiClient('mr_live_test123', 'https://ai.example.com');
+            client.client.post = jest.fn(async () => ({ status: 200, data: { ws_token: 't' } }));
+            await client.connectCLI();
+            expect(client.client.post).toHaveBeenCalledWith('/v1/cli/connect', {});
         });
     });
 
@@ -130,6 +157,56 @@ describe('ApiClient', () => {
             const printed = log.mock.calls.flat().join('\n');
             expect(printed).not.toContain(key.slice(8, 20));
             log.mockRestore();
+        });
+    });
+
+    describe('refusals', () => {
+        it("connectCLI reports the server's message and code, and keeps the status", async () => {
+            const ApiClient = require('./api-client');
+            const client = new ApiClient('mr_live_test123', 'https://api.modelriver.com');
+            client.client.post = jest.fn(async () => ({
+                status: 401,
+                data: { error: 'API key is paused', code: 'api_key_paused', message: 'This API key is paused, so its requests are refused.' },
+            }));
+            const error = await client.connectCLI().catch((e) => e);
+            expect(error.message).toBe('Failed to connect CLI: This API key is paused, so its requests are refused. (api_key_paused)');
+            expect(error.status).toBe(401);
+            expect(error.code).toBe('api_key_paused');
+        });
+
+        it('connectCLI reports cli_access_ended with its message', async () => {
+            const ApiClient = require('./api-client');
+            const client = new ApiClient('mr_live_test123', 'https://api.modelriver.com');
+            client.client.post = jest.fn(async () => ({
+                status: 403,
+                data: { error: 'cli_access_ended', message: 'Create a new API key.' },
+            }));
+            await expect(client.connectCLI()).rejects.toThrow('Failed to connect CLI: Create a new API key. (cli_access_ended)');
+        });
+
+        it('webhook calls throw on a refusal instead of returning the error body', async () => {
+            const ApiClient = require('./api-client');
+            const client = new ApiClient('mr_live_test123', 'https://api.modelriver.com');
+            const refused = { status: 403, data: { error: 'project_protected', details: 'This project is protected' } };
+            client.client.get = jest.fn(async () => refused);
+            client.client.post = jest.fn(async () => refused);
+            client.client.put = jest.fn(async () => refused);
+            client.client.delete = jest.fn(async () => refused);
+            await expect(client.listWebhooks()).rejects.toThrow('Failed to list webhooks: This project is protected (project_protected)');
+            await expect(client.createWebhook({ url: 'https://x.example' })).rejects.toThrow(/Failed to create webhook/);
+            await expect(client.updateWebhook('w1', {})).rejects.toThrow(/Failed to update webhook/);
+            await expect(client.deleteWebhook('w1')).rejects.toThrow(/Failed to delete webhook/);
+            await expect(client.getWebhook('w1')).rejects.toThrow(/Failed to get webhook/);
+        });
+
+        it('createAsyncRequest keeps the response on the error for callers that print it', async () => {
+            const ApiClient = require('./api-client');
+            const client = new ApiClient('mr_live_test123', 'https://api.modelriver.com');
+            const response = { status: 402, data: { error: 'api_key_budget_exceeded', message: 'This API key reached its spending limit', details: { limit_usd: '5.00' } } };
+            client.client.post = jest.fn(async () => response);
+            const error = await client.createAsyncRequest({ workflow: 'w' }).catch((e) => e);
+            expect(error.response).toBe(response);
+            expect(error.message).toBe('Request failed: This API key reached its spending limit (api_key_budget_exceeded)');
         });
     });
 

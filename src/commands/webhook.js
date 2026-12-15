@@ -3,13 +3,15 @@ const ApiClient = require('../lib/api-client');
 const WebhookVerifier = require('../lib/webhook-verifier');
 const Logger = require('../utils/logger');
 const Formatter = require('../utils/formatter');
+const { logApiError } = require('../utils/api-errors');
 
 async function listWebhooks(options) {
   const { verbose, apiKey, apiUrl } = options;
 
+  let spinner = null;
   try {
     const apiClient = new ApiClient(apiKey, apiUrl);
-    const spinner = Logger.spinner('Fetching webhooks...');
+    spinner = Logger.spinner('Fetching webhooks...');
     spinner.start();
 
     const webhooks = await apiClient.listWebhooks();
@@ -42,10 +44,8 @@ async function listWebhooks(options) {
     }
 
   } catch (error) {
-    Logger.error(error.response?.data?.error || error.message);
-    if (error.response?.data?.details) {
-      Logger.error(`Details: ${error.response.data.details}`);
-    }
+    if (spinner) spinner.fail('Could not list webhooks');
+    logApiError(Logger, error);
     process.exit(1);
   }
 }

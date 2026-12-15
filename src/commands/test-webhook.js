@@ -4,6 +4,8 @@ const WebhookVerifier = require('../lib/webhook-verifier');
 const Logger = require('../utils/logger');
 const Formatter = require('../utils/formatter');
 const { maskSecret } = require('../utils/secrets');
+const { isLoopbackHost } = require('../utils/url-helpers');
+const { logApiError } = require('../utils/api-errors');
 
 async function testWebhookCommand(options) {
   const { workflow, message, payload, port, verbose, apiKey, apiUrl, webhookUrl, showSecret } = options;
@@ -20,11 +22,12 @@ async function testWebhookCommand(options) {
     webhookPromiseResolver = resolve;
   });
 
+  let keepWebhook = false;
   const cleanup = async () => {
     if (server) {
       server.close();
     }
-    if (webhookId && apiClient) {
+    if (webhookId && apiClient && !keepWebhook) {
       try {
         await apiClient.deleteWebhook(webhookId);
         if (verbose) {
@@ -77,6 +80,15 @@ async function testWebhookCommand(options) {
       } catch (e) {
         // Invalid URL, will be caught later
       }
+    }
+
+    // A ModelRiver server other than a local one can't deliver to
+    // http://localhost, and refuses an http webhook URL anyway.
+    if (!finalWebhookUrl && !isLoopbackHost(new URL(apiClient.apiUrl).hostname)) {
+      Logger.error(`ModelRiver (${apiClient.apiUrl}) can't send webhooks to http://localhost on this machine.`);
+      Logger.warning('> To receive them here without a public URL, use: modelriver listen --print');
+      Logger.warning(`> Or expose a local port (ngrok http ${serverPort}) and pass --webhook-url https://<your-ngrok-host>/webhook`);
+      process.exit(1);
     }
 
     if (!finalWebhookUrl || isNgrokUrl) {
@@ -141,14 +153,14 @@ async function testWebhookCommand(options) {
         }
       });
 
+      // listen() reports a busy port through 'error', not its callback
       await new Promise((resolve, reject) => {
-        server.listen(serverPort, '127.0.0.1', (err) => {
-          if (err) {
-            reject(err);
-          } else {
-            resolve();
-          }
+        server.once('error', (error) => {
+          reject(error.code === 'EADDRINUSE'
+            ? new Error(`Port ${serverPort} is already in use. Stop what uses it, or pick another with --port.`)
+            : error);
         });
+        server.listen(serverPort, '127.0.0.1', resolve);
       });
 
       // Set finalWebhookUrl - keep ngrok URL if provided, otherwise use localhost
@@ -175,6 +187,7 @@ async function testWebhookCommand(options) {
     // Create webhook pointing to the URL
     const spinner = Logger.spinner('Creating webhook...');
     spinner.start();
+    let requestSpinner = null;
 
     try {
       const webhookData = { url: finalWebhookUrl };
@@ -204,7 +217,7 @@ async function testWebhookCommand(options) {
       }
 
       // Make async request
-      const requestSpinner = Logger.spinner('Making async request...');
+      requestSpinner = Logger.spinner('Making async request...');
       requestSpinner.start();
 
       const requestPayload = payload
@@ -237,8 +250,7 @@ async function testWebhookCommand(options) {
           Logger.error('   2. Webhook URL is not accessible from production server');
           Logger.error('   3. If using local server, make sure ngrok is running and webhook URL is correct');
           Logger.error('   4. Webhook delivery failed (check server logs)');
-          cleanup();
-          process.exit(1);
+          cleanup().then(() => process.exit(1));
         }, 5 * 60 * 1000);
 
         const webhook = await webhookPromise;
@@ -257,7 +269,7 @@ async function testWebhookCommand(options) {
           Logger.info(`> Channel ID: ${webhook.payload.channel_id}`);
         }
 
-        cleanup();
+        await cleanup();
         process.exit(0);
       } else {
         // No local server - webhook URL was provided (external service)
@@ -266,21 +278,22 @@ async function testWebhookCommand(options) {
         Logger.warning('   Check your webhook endpoint to see the response');
         Logger.info(`\n> Webhook will be sent to: ${finalWebhookUrl}`);
         Logger.info(`> Channel ID: ${asyncResponse.channel_id}`);
-        Logger.info('\n💡 Tip: Use without --webhook-url to start a local server that receives webhooks');
-        cleanup();
+        // Kept: deleting it now would stop the response it is waiting for.
+        // Until it is deleted, it also receives the project's other responses.
+        Logger.warning(`\n> Webhook ${webhookId} stays registered so the response can reach ${finalWebhookUrl}.`);
+        Logger.warning('> It receives every response of this project until you delete it in the ModelRiver console (Webhooks).');
+        keepWebhook = true;
+        await cleanup();
         process.exit(0);
       }
 
     } catch (error) {
-      spinner.fail('Failed to create webhook');
-      if (error.response) {
-        Logger.error(error.response.data?.error || error.message);
-        if (error.response.data?.details) {
-          Logger.error(`Details: ${error.response.data.details}`);
-        }
+      if (requestSpinner) {
+        requestSpinner.fail('Failed to create async request');
       } else {
-        Logger.error(error.message);
+        spinner.fail('Failed to create webhook');
       }
+      logApiError(Logger, error);
       await cleanup();
       process.exit(1);
     }

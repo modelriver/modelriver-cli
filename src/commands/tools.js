@@ -639,6 +639,13 @@ async function toolsCommand(options) {
       fail('Could not reconnect to ModelRiver. Run "modelriver tools" again for a new session.');
     });
 
+    // The API key was revoked, expired or paused, or its owner left the
+    // organization: the server ended this connection and won't give a new one.
+    wsClient.onClient('access_ended', (error) => {
+      relay.abortInFlight();
+      fail(`ModelRiver ended this connection. ${error.message}`);
+    });
+
     wsClient.onClient('rejoin_error', (failedTopic, error) => {
       if (failedTopic !== topic) return;
       if (refusalReason(error) === 'unauthorized') {

@@ -1,7 +1,7 @@
 const readline = require('readline');
 const config = require('../lib/config');
 const Logger = require('../utils/logger');
-const { normalizeWebhookUrl, isValidApiKeyFormat, checkApiUrl } = require('../utils/url-helpers');
+const { normalizeWebhookUrl, isValidApiKeyFormat, checkApiUrlScheme } = require('../utils/url-helpers');
 
 const { maskSecret } = require('../utils/secrets');
 
@@ -135,10 +135,12 @@ async function loginCommand(options) {
         }
 
         // Only saved when --api-url is given; an earlier saved one is kept.
+        // Saved with any /v1 or /api/v1 on the end: it says which API path
+        // the server uses (see apiPathFor).
         let apiUrl = null;
         if (options && options.apiUrl) {
             try {
-                apiUrl = checkApiUrl(options.apiUrl.trim());
+                apiUrl = checkApiUrlScheme(options.apiUrl.trim());
             } catch (error) {
                 Logger.error(error.message);
                 rl.close();

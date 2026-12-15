@@ -1,10 +1,13 @@
 const WebSocket = require('ws');
 const Logger = require('../utils/logger');
 const { checkWebSocketUrl, normalizeWebSocketUrl } = require('../utils/url-helpers');
+const { isAccessRefused } = require('../utils/api-errors');
 
 const DEFAULT_PUSH_TIMEOUT_MS = 10000;
 const HEARTBEAT_INTERVAL_MS = 30000;
 const MAX_RECONNECT_DELAY_MS = 30000;
+// A second normal (1000) close this soon after one is final; see the close handler.
+const NORMAL_CLOSE_WINDOW_MS = 60000;
 
 /**
  * Error for a push the server answered with `status: "error"`, or that got no
@@ -28,6 +31,9 @@ class PushError extends Error {
  * - After an unexpected disconnect it reconnects with backoff. When a
  *   `refreshToken` function is given it is called first, so a fresh token (and
  *   WebSocket URL) is used, and every joined topic is joined again.
+ * - When `refreshToken` fails with 401 or 403 (the API key was revoked,
+ *   expired or paused, or its owner left the organization), it stops and
+ *   emits "access_ended" (error): trying again would not help.
  */
 class CLIWebSocketClient {
   /**
@@ -64,6 +70,8 @@ class CLIWebSocketClient {
     this.reconnectTimer = null;
     this.hasConnected = false;
     this.closing = false;
+    this.accessEnded = false;
+    this.normalCloses = []; // times of recent 1000 closes from the server
 
     // Kept for callers that read it (listen.js); the last topic joined.
     this.channel = null;
@@ -78,13 +86,14 @@ class CLIWebSocketClient {
   buildUrl() {
     // Throws unless the URL is wss (ws is allowed only for localhost).
     checkWebSocketUrl(this.websocketUrl);
-    // Phoenix WebSocket endpoint requires /websocket suffix for raw WebSocket connections
-    let wsUrl = this.websocketUrl;
-    if (!wsUrl.endsWith('/websocket')) {
-      wsUrl = wsUrl.replace(/\/?$/, '/websocket');
-    }
-    const separator = wsUrl.includes('?') ? '&' : '?';
-    return `${wsUrl}${separator}token=${encodeURIComponent(this.token)}`;
+    // Phoenix serves raw WebSocket connections at <socket path>/websocket.
+    // The path is changed, not the end of the string, so a query the server
+    // put in the URL (?region=…) is kept as it is.
+    const url = new URL(this.websocketUrl);
+    const path = url.pathname.replace(/\/+$/, '');
+    if (!path.endsWith('/websocket')) url.pathname = `${path}/websocket`;
+    url.searchParams.set('token', this.token);
+    return url.toString();
   }
 
   /**
@@ -146,8 +155,21 @@ class CLIWebSocketClient {
           this.listeners.close(code, reason);
         }
 
-        // A normal close (1000) from the server is final: no reconnect.
-        const willReconnect = !this.closing && this.hasConnected && code !== 1000;
+        // The server closes with 1000 when it ends this user's CLI sockets
+        // (an API key of theirs was revoked: sockets opened with their other
+        // keys are meant to reconnect) and when it stops without draining.
+        // With refreshToken the reconnect asks for a new token, and that
+        // request says whether access has ended. Without it, 1000 is final;
+        // so is a second 1000 within a minute, rather than a reconnect loop
+        // against a server that keeps closing.
+        let finalClose = false;
+        if (code === 1000 && !this.closing) {
+          const now = Date.now();
+          this.normalCloses = this.normalCloses.filter((at) => now - at < NORMAL_CLOSE_WINDOW_MS);
+          this.normalCloses.push(now);
+          finalClose = !this.refreshToken || this.normalCloses.length > 1;
+        }
+        const willReconnect = !this.closing && !this.accessEnded && this.hasConnected && !finalClose;
         this.emit('close', code, reason ? reason.toString() : '', willReconnect);
         if (willReconnect) {
           this.scheduleReconnect();
@@ -160,7 +182,7 @@ class CLIWebSocketClient {
    * Schedule one reconnect attempt with exponential backoff.
    */
   scheduleReconnect() {
-    if (this.closing || this.reconnectTimer) return;
+    if (this.closing || this.accessEnded || this.reconnectTimer) return;
 
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       Logger.error('WebSocket reconnect failed too many times. Giving up.');
@@ -195,10 +217,19 @@ class CLIWebSocketClient {
         if (fresh && fresh.ws_token) this.token = fresh.ws_token;
         if (freshUrl) this.websocketUrl = freshUrl;
       } catch (error) {
+        if (this.closing) return;
+        if (isAccessRefused(error)) {
+          // Final: the server refused the API key itself.
+          this.accessEnded = true;
+          this.emit('access_ended', error);
+          return;
+        }
         Logger.error(`Could not get a new WebSocket token: ${error.message}`);
         this.scheduleReconnect();
         return;
       }
+      // close() may have been called while the token was on its way
+      if (this.closing) return;
     }
 
     try {
@@ -442,8 +473,8 @@ class CLIWebSocketClient {
 
   /**
    * Listen for client lifecycle events: "close" (code, reason, willReconnect),
-   * "reconnect", "reconnect_failed", "rejoin" (topic), "rejoin_error" (topic, error),
-   * "channel_error" (topic), "channel_close" (topic).
+   * "reconnect", "reconnect_failed", "access_ended" (error), "rejoin" (topic),
+   * "rejoin_error" (topic, error), "channel_error" (topic), "channel_close" (topic).
    */
   onClient(name, handler) {
     return this.on(`client:${name}`, handler);

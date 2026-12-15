@@ -1,4 +1,5 @@
 const ApiClient = require('../lib/api-client');
+const config = require('../lib/config');
 const Logger = require('../utils/logger');
 const {
   plainText,
@@ -80,7 +81,8 @@ async function showToolCallCommand(options) {
 
   Logger.log(describeToolCallView(response.data).join('\n'));
   if (response.data && response.data.status === 'pending') {
-    const commands = approvalCommands(response.data.id || callId);
+    const commands = approvalCommands(response.data.id || callId, undefined,
+      apiUrl && apiUrl !== config.getApiUrl() ? apiUrl : undefined);
     Logger.log('\nDecide it with:');
     Logger.log(`  ${commands.approve}`);
     Logger.log(`  ${commands.reject}`);

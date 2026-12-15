@@ -78,15 +78,19 @@ function shellQuote(value) {
  * The commands that approve or decline a call.
  * @param {string} callId
  * @param {string} [endUserId] - the request's end_user.id, when known
+ * @param {string} [apiUrl] - an API URL to name with --api-url: give it when
+ *   it was chosen on the command line, so a copied command reaches the same
+ *   server (the env and saved config already apply to a copied command)
  * @returns {{approve: string, reject: string, show: string}}
  */
-function approvalCommands(callId, endUserId) {
+function approvalCommands(callId, endUserId, apiUrl) {
   const id = shellQuote(plainText(callId));
   const user = endUserId ? shellQuote(plainText(endUserId)) : '<end user id>';
+  const api = apiUrl ? ` --api-url ${shellQuote(plainText(apiUrl))}` : '';
   return {
-    approve: `modelriver tools approve ${id} --end-user ${user}`,
-    reject: `modelriver tools reject ${id} --end-user ${user}`,
-    show: `modelriver tools show ${id}`,
+    approve: `modelriver tools approve ${id} --end-user ${user}${api}`,
+    reject: `modelriver tools reject ${id} --end-user ${user}${api}`,
+    show: `modelriver tools show ${id}${api}`,
   };
 }
 
@@ -95,12 +99,12 @@ function approvalCommands(callId, endUserId) {
  * `tool_approval_required` event, or an `awaiting_approval` call in
  * `tool_state`).
  * @param {object} call - {id, name, label, prompt, arguments, expires_at}
- * @param {object} [options] - {endUserId}
+ * @param {object} [options] - {endUserId, apiUrl} (see approvalCommands)
  * @returns {string[]}
  */
-function describeApprovalRequired(call, { endUserId } = {}) {
+function describeApprovalRequired(call, { endUserId, apiUrl } = {}) {
   const c = call || {};
-  const commands = approvalCommands(c.id || '<call id>', endUserId);
+  const commands = approvalCommands(c.id || '<call id>', endUserId, apiUrl);
   return [
     `Waiting for approval: ${plainText(c.name || '(unknown tool)')} (call ${plainText(c.id || '?')})`,
     // The tool's progress label, when it has one (e.g. "Cancelling the order…")
@@ -116,7 +120,8 @@ function describeApprovalRequired(call, { endUserId } = {}) {
 }
 
 const DECISION_TEXT = {
-  approved: 'approved; it runs now',
+  // A round's calls run once every call in it that waits is decided
+  approved: 'approved; it runs once no call in this round still waits for a decision',
   rejected: 'declined; it was not run',
   expired: 'not decided in time; it was not run',
 };

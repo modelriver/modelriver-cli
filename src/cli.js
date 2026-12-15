@@ -86,7 +86,8 @@ function createProgram(actions = defaultActions()) {
     .description('Forward webhooks using saved configuration (shortcut for listen --forward --print)')
     .option('-p, --port <port>', 'Override target port')
     .option('-v, --verbose', 'Verbose output')
-    .action((options) => actions.forward(options));
+    // Global -k / --api-url (before the command name) apply here too
+    .action((options) => actions.forward({ ...options, ...api(options) }));
 
   // WebSocket command with alias 'ws'
   withApiOptions(program

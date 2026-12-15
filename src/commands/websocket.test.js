@@ -80,7 +80,7 @@ describe('websocket command: following approvals', () => {
 
     now = T0 + 8 * MIN;
     f.resolved({ id: 'tc_1', name: 'cancel_order', round: 1, decision: 'approved' });
-    expect(printed[1]).toEqual({ kind: 'resolved', text: 'cancel_order (call tc_1): approved; it runs now' });
+    expect(printed[1]).toEqual({ kind: 'resolved', text: 'cancel_order (call tc_1): approved; it runs once no call in this round still waits for a decision' });
     expect(f.isWaiting()).toBe(false);
     // never earlier than before
     expect(f.deadline).toBe(Math.max(before, now + RESPONSE_TIMEOUT_MS));

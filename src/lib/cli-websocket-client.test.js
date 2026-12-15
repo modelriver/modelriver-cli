@@ -283,9 +283,48 @@ describe('CLIWebSocketClient', () => {
     log.mockRestore();
   });
 
-  it('reports a normal (1000) close from the server as final and does not reconnect', async () => {
+  it('after a 1000 close from the server, reconnects with a fresh token when it can get one', async () => {
+    // The server closes a user's CLI sockets with 1000 when one of their API
+    // keys is revoked; sockets opened with another key must come back.
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
     const refreshToken = jest.fn(async () => ({ ws_token: 'tok-2' }));
     client = new CLIWebSocketClient(server.url, 'tok-1', false, { refreshToken, reconnectDelayMs: 10 });
+    await client.connect();
+    await client.join('cli_tools:s1');
+
+    const closed = new Promise((resolve) => client.onClient('close', (...args) => resolve(args)));
+    const rejoined = new Promise((resolve) => client.onClient('rejoin', resolve));
+    server.connections[0].close(1000, 'bye');
+    await expect(closed).resolves.toEqual([1000, 'bye', true]);
+    await expect(rejoined).resolves.toBe('cli_tools:s1');
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(server.tokens).toEqual(['tok-1', 'tok-2']);
+    log.mockRestore();
+  });
+
+  it('treats a second 1000 close within a minute as final, instead of reconnecting in a loop', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const refreshToken = jest.fn(async () => ({ ws_token: 'tok-2' }));
+    client = new CLIWebSocketClient(server.url, 'tok-1', false, {
+      refreshToken, reconnectDelayMs: 10, maxReconnectAttempts: Infinity,
+    });
+    await client.connect();
+    const closes = [];
+    client.onClient('close', (...args) => closes.push(args));
+
+    const reconnected = new Promise((resolve) => client.onClient('reconnect', resolve));
+    server.connections[0].close(1000, 'once');
+    await reconnected;
+    server.connections[1].close(1000, 'twice');
+    await waitFor(() => closes.length === 2);
+    expect(closes.map((c) => c[2])).toEqual([true, false]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(server.connections).toHaveLength(2);
+    log.mockRestore();
+  });
+
+  it('treats a 1000 close as final when it has no way to get a new token', async () => {
+    client = new CLIWebSocketClient(server.url, 'tok-1', false, { reconnectDelayMs: 10 });
     await client.connect();
     await client.join('cli_tools:s1');
 
@@ -293,8 +332,69 @@ describe('CLIWebSocketClient', () => {
     server.connections[0].close(1000, 'bye');
     await expect(closed).resolves.toEqual([1000, 'bye', false]);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(refreshToken).not.toHaveBeenCalled();
+    expect(server.connections).toHaveLength(1);
     expect(client.isJoined('cli_tools:s1')).toBe(false);
+  });
+
+  it.each([401, 403])('stops and emits access_ended when the token request is refused with %i', async (status) => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const { ApiError } = require('../utils/api-errors');
+    const refused = new ApiError('Failed to connect CLI', {
+      status,
+      data: { error: 'API key has been revoked', code: 'api_key_revoked', message: 'This API key was revoked.' },
+    });
+    const refreshToken = jest.fn(async () => { throw refused; });
+    client = new CLIWebSocketClient(server.url, 'tok-1', false, {
+      refreshToken, reconnectDelayMs: 10, maxReconnectAttempts: Infinity,
+    });
+    await client.connect();
+
+    const ended = new Promise((resolve) => client.onClient('access_ended', resolve));
+    server.connections[0].close(1000, 'revoked');
+    const error = await ended;
+    expect(error.message).toBe('Failed to connect CLI: This API key was revoked. (api_key_revoked)');
+
+    // No further attempts
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(server.connections).toHaveLength(1);
+    log.mockRestore();
+  });
+
+  it('keeps trying when the token request fails for another reason', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+    let calls = 0;
+    const refreshToken = jest.fn(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('Failed to connect CLI: No response from server.');
+      return { ws_token: 'tok-2' };
+    });
+    client = new CLIWebSocketClient(server.url, 'tok-1', false, { refreshToken, reconnectDelayMs: 10 });
+    await client.connect();
+    const reconnected = new Promise((resolve) => client.onClient('reconnect', resolve));
+    server.connections[0].terminate();
+    await reconnected;
+    expect(refreshToken).toHaveBeenCalledTimes(2);
+    log.mockRestore();
+    err.mockRestore();
+  });
+
+  it('does not open a new socket when close() runs while a fresh token is on its way', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    let releaseToken;
+    const refreshToken = jest.fn(() => new Promise((resolve) => { releaseToken = resolve; }));
+    client = new CLIWebSocketClient(server.url, 'tok-1', false, { refreshToken, reconnectDelayMs: 10 });
+    await client.connect();
+
+    server.connections[0].terminate();
+    await waitFor(() => refreshToken.mock.calls.length === 1);
+    client.close();
+    releaseToken({ ws_token: 'tok-2' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(server.connections).toHaveLength(1);
+    expect(client.ws.readyState).not.toBe(1); // not OPEN
+    log.mockRestore();
   });
 
   it('does not reconnect after close()', async () => {
@@ -313,6 +413,15 @@ describe('CLIWebSocketClient: WebSocket URL check', () => {
     const client = new CLIWebSocketClient('ws://api.example.com/socket', 'tok');
     await expect(client.connect()).rejects.toThrow(/must use wss/);
     expect(client.ws).toBeNull();
+  });
+
+  it('adds /websocket to the path and keeps a query the server put in the URL', () => {
+    client = new CLIWebSocketClient('ws://127.0.0.1:4000/cli?region=dev', 'tok/1');
+    expect(client.buildUrl()).toBe('ws://127.0.0.1:4000/cli/websocket?region=dev&token=tok%2F1');
+    client = new CLIWebSocketClient('ws://127.0.0.1:4000/socket/websocket?region=dev', 'tok');
+    expect(client.buildUrl()).toBe('ws://127.0.0.1:4000/socket/websocket?region=dev&token=tok');
+    client = new CLIWebSocketClient('ws://127.0.0.1:4000/socket/', 'tok');
+    expect(client.buildUrl()).toBe('ws://127.0.0.1:4000/socket/websocket?token=tok');
   });
 
   it('treats a server-given ws:// URL for a modelriver.com host as wss://', () => {

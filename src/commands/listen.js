@@ -6,6 +6,7 @@ const Logger = require('../utils/logger');
 const Formatter = require('../utils/formatter');
 const { parseForwardUrl } = require('../utils/url-helpers');
 const { maskSecret } = require('../utils/secrets');
+const { plainText } = require('../utils/tool-approvals');
 const {
   printWebhookDetails,
   resolveCallbackUrl,
@@ -87,7 +88,12 @@ async function listenCommand(options) {
     spinner.text = 'Connecting to WebSocket...';
 
     // Step 2: Connect to WebSocket
-    wsClient = new CLIWebSocketClient(websocket_url, ws_token, verbose || false);
+    wsClient = new CLIWebSocketClient(websocket_url, ws_token, verbose || false, {
+      // Each reconnect asks for a new token, which also says when the API
+      // key no longer gives access (then forwarding stops).
+      refreshToken: () => apiClient.connectCLI(),
+      maxReconnectAttempts: Infinity,
+    });
 
     try {
       await wsClient.connect();
@@ -109,16 +115,25 @@ async function listenCommand(options) {
       process.exit(1);
     }
 
-    // Step 4: Get webhook secret for signature verification
-    // We'll use the first webhook's secret if available, or generate a default
+    // Where webhooks go: the forward URL, or the local server's default path
+    const forwardTarget = () => parseForwardUrl(forwardUrl) || {
+      hostname: 'localhost',
+      port: localPort,
+      path: '/webhook/modelriver',
+      protocol: 'http'
+    };
+
+    // Step 4: ModelRiver sends events over this connection only for the
+    // project's webhooks with delivery type "cli" ("Localhost (CLI)" in the
+    // console). Check there is one, so a quiet terminal isn't a mystery.
+    // (The API never returns webhook secrets, so payloads are shown with
+    // their signature unchecked.)
+    let cliWebhookMissing = false;
     try {
       const webhooks = await apiClient.listWebhooks();
-      if (webhooks.length > 0) {
-        webhookSecret = webhooks[0].secret;
-      }
+      cliWebhookMissing = !webhooks.some((w) => w.delivery_type === 'cli' && w.enabled !== false);
     } catch (error) {
-      // If we can't get webhook secret, we'll skip verification
-      Logger.warning('Could not retrieve webhook secret for verification');
+      Logger.warning(`> Could not check the project's webhooks: ${error.message}`);
     }
 
     spinner.succeed('Webhook forwarding active');
@@ -127,9 +142,9 @@ async function listenCommand(options) {
     Logger.info(`> User ID: ${user_id}`);
     Logger.info(`> Channel: ${channel}`);
     Logger.info(`> Local port: ${localPort}`);
-    if (webhookSecret) {
-      Logger.info(`> Webhook secret loaded (${maskSecret(webhookSecret)}); signatures are checked with it`);
-      Logger.info('> The full secret is in the ModelRiver console under Webhooks\n');
+    if (cliWebhookMissing) {
+      Logger.warning('> This project has no enabled webhook with delivery "Localhost (CLI)", so no events will arrive here.');
+      Logger.warning('> Add one in the ModelRiver console: Webhooks > Add webhook > Localhost (CLI).');
     }
     Logger.warning('> Press Ctrl+C to stop forwarding\n');
 
@@ -215,7 +230,8 @@ async function listenCommand(options) {
         process.exit(1);
       });
     } else {
-      Logger.success(`> Forwarding webhooks to http://localhost:${localPort}/webhook`);
+      const t = forwardTarget();
+      Logger.success(`> Forwarding webhooks to ${t.protocol}://${t.hostname}:${t.port}${t.path}`);
     }
 
     // Step 6: Listen for webhook events from WebSocket
@@ -245,13 +261,7 @@ async function listenCommand(options) {
         data,
       });
 
-      // Parse the forward URL or use localhost defaults
-      const parsedUrl = parseForwardUrl(forwardUrl) || {
-        hostname: 'localhost',
-        port: localPort,
-        path: '/webhook/modelriver',
-        protocol: 'http'
-      };
+      const parsedUrl = forwardTarget();
 
       const options = {
         hostname: parsedUrl.hostname,
@@ -315,6 +325,31 @@ async function listenCommand(options) {
     process.on('SIGINT', cleanup);
     process.on('SIGTERM', cleanup);
 
+    // Stop, rather than keep a local server up that no webhook reaches.
+    const stop = (message) => {
+      Logger.error(`\n> ${message}`);
+      if (wsClient) wsClient.close();
+      if (server) server.close();
+      process.exit(1);
+    };
+
+    wsClient.onClient('close', (code, _reason, willReconnect) => {
+      if (willReconnect || wsClient.closing) return;
+      stop('Webhook forwarding stopped: the connection to ModelRiver closed. Run the command again to resume.');
+    });
+
+    wsClient.onClient('access_ended', (error) => {
+      stop(`Webhook forwarding stopped: ModelRiver ended this connection. ${error.message}`);
+    });
+
+    wsClient.onClient('reconnect_failed', () => {
+      stop('Webhook forwarding stopped: could not reconnect to ModelRiver. Run the command again to resume.');
+    });
+
+    wsClient.onClient('rejoin_error', (_topic, error) => {
+      stop(`Webhook forwarding stopped: could not rejoin the webhook channel (${error.message}).`);
+    });
+
   } catch (error) {
     spinner.fail('Failed to setup webhook forwarding');
     Logger.error(error.message);
@@ -330,24 +365,13 @@ async function listenCommand(options) {
     } else if (error.message.includes('Invalid API key format')) {
       Logger.warning('\n> API keys must start with "mr_live_" or "mr_test_"');
       Logger.warning('> Example: mr_live_abc123...');
-    } else if (error.response?.status === 401) {
-      Logger.warning('\n> Authentication failed. Possible causes:');
-      Logger.warning('> 1. API key is invalid or revoked');
-      Logger.warning('> 2. API key doesn\'t exist in the database');
-      Logger.warning('> 3. API key format is incorrect');
-      Logger.warning('> Check your API key in the ModelRiver dashboard');
-    } else if (error.response?.status === 403) {
-      Logger.warning('\n> Access forbidden. Possible causes:');
-      Logger.warning('> 1. Backend code not deployed (if testing against production)');
-      Logger.warning('> 2. Route not available on this server');
-      Logger.warning('> 3. Server needs to be restarted to load new routes');
+    } else if (error.response && (error.response.status === 401 || error.response.status === 403)) {
+      // The server's reason (revoked, expired, paused, owner left) is in the message above
+      Logger.warning('\n> Check the API key on the API keys page in the ModelRiver console.');
     }
 
-    if (error.response?.data) {
-      Logger.error(`\nServer response: ${JSON.stringify(error.response.data, null, 2)}`);
-    }
-    if (error.response?.status) {
-      Logger.error(`HTTP Status: ${error.response.status}`);
+    if (verbose && error.response?.data) {
+      Logger.error(`\nServer response (HTTP ${error.response.status}): ${plainText(JSON.stringify(error.response.data, null, 2))}`);
     }
     if (wsClient) {
       wsClient.close();

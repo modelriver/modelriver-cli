@@ -1,6 +1,7 @@
 const ApiClient = require('../lib/api-client');
 const Logger = require('../utils/logger');
 const Formatter = require('../utils/formatter');
+const { describeApiError } = require('../utils/api-errors');
 
 async function callbackCommand(options) {
   const {
@@ -61,9 +62,17 @@ async function callbackCommand(options) {
 
     const response = await apiClient.sendCallback(targetUrl, body);
 
+    // Redirects are not followed (they would take the API key along), so a
+    // 3xx means the callback was not delivered.
+    if (response.status >= 300 && response.status < 400) {
+      spinner.fail('Callback not delivered');
+      Logger.error(`The server answered with a redirect (HTTP ${response.status}), which the CLI doesn't follow. Check --api-url or the callback URL.`);
+      process.exit(1);
+    }
+
     if (response.status >= 400) {
       spinner.fail('Callback failed');
-      Logger.error(response.data?.error || response.data?.message || `HTTP ${response.status}`);
+      Logger.error(describeApiError(response.data, response.status));
       if (response.data) {
         console.log(Formatter.json(response.data));
       }

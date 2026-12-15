@@ -114,7 +114,7 @@ describe('tool approvals: showing calls as plain text', () => {
   });
 
   it('describes each decision', () => {
-    expect(describeApprovalResolved({ id: 'tc_9', name: 'cancel_order', decision: 'approved' })).toBe('cancel_order (call tc_9): approved; it runs now');
+    expect(describeApprovalResolved({ id: 'tc_9', name: 'cancel_order', decision: 'approved' })).toBe('cancel_order (call tc_9): approved; it runs once no call in this round still waits for a decision');
     expect(describeApprovalResolved({ id: 'tc_9', name: 'cancel_order', decision: 'rejected' })).toMatch(/declined; it was not run/);
     expect(describeApprovalResolved({ id: 'tc_9', name: 'cancel_order', decision: 'expired' })).toMatch(/not decided in time; it was not run/);
   });

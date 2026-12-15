@@ -1,5 +1,6 @@
 const ApiClient = require('../lib/api-client');
 const WebSocketClient = require('../lib/websocket-client');
+const { apiErrorParts } = require('../utils/api-errors');
 const config = require('../lib/config');
 const Logger = require('../utils/logger');
 const Formatter = require('../utils/formatter');
@@ -73,10 +74,12 @@ function requestFailureLines(status, data, headers = {}) {
  */
 class ApprovalFollower {
   /**
-   * @param {object} options - {endUserId, print(lines, kind), onDeadline(ms), now}
+   * @param {object} options - {endUserId, apiUrl, print(lines, kind), onDeadline(ms), now};
+   *   apiUrl: name it in the commands shown (see approvalCommands)
    */
-  constructor({ endUserId, print, onDeadline, now = Date.now }) {
+  constructor({ endUserId, apiUrl, print, onDeadline, now = Date.now }) {
     this.endUserId = endUserId;
+    this.apiUrl = apiUrl;
     this.print = print;
     this.onDeadline = onDeadline;
     this.now = now;
@@ -91,7 +94,7 @@ class ApprovalFollower {
     this.waiting.set(id, call.expires_at);
     if (!this.shown.has(id)) {
       this.shown.add(id);
-      this.print(describeApprovalRequired(call, { endUserId: this.endUserId }), 'required');
+      this.print(describeApprovalRequired(call, { endUserId: this.endUserId, apiUrl: this.apiUrl }), 'required');
     }
     this.extend(followDeadline(this.deadline, [...this.waiting.values()], this.now()));
   }
@@ -138,7 +141,8 @@ async function websocketCommand(options) {
 
       try {
         const reconnectResponse = await apiClient.reconnectAsync(channelId);
-        // A 4xx doesn't throw: without a token there is nothing to connect with.
+        // A refusal throws with the server's reason; a 2xx without a token
+        // leaves nothing to connect with.
         if (!reconnectResponse || typeof reconnectResponse.ws_token !== 'string' || !reconnectResponse.ws_token) {
           const reason = reconnectResponse && typeof reconnectResponse.message === 'string'
             ? plainText(reconnectResponse.message)
@@ -154,7 +158,10 @@ async function websocketCommand(options) {
         spinner.succeed(`Reconnect token obtained for channel ${channelId}`);
       } catch (error) {
         spinner.fail('Failed to get reconnect token');
-        Logger.error(error.response?.data?.message || error.message);
+        Logger.error(error.message);
+        if (error.response && !apiErrorParts(error.response.data).message) {
+          Logger.error('ModelRiver gave no token for this channel. The request may have finished, or the channel ID is wrong.');
+        }
         process.exit(1);
       }
     } else if (workflow) {
@@ -246,7 +253,8 @@ async function websocketCommand(options) {
             Logger.warning('- Check that the workflow name is correct (case-sensitive)');
             Logger.warning('- Ensure the API key has access to the project');
             Logger.warning('- Run with --verbose to see full error details');
-          } else if (status === 401) {
+          } else if (status === 401 && !(data && data.message)) {
+            // Revoked, expired and paused keys say so in the message above
             Logger.error('Authentication failed - API key is invalid or missing');
             Logger.warning('Check that MODELRIVER_API_KEY is set correctly');
           }
@@ -316,6 +324,8 @@ async function websocketCommand(options) {
       const startedAt = Date.now();
       const approvals = new ApprovalFollower({
         endUserId,
+        // Named in the commands shown only when it isn't what they would use anyway
+        apiUrl: apiUrl && apiUrl !== config.getApiUrl() ? apiUrl : undefined,
         print: (lines, kind) => {
           if (kind === 'required') {
             Logger.warning(`\n${lines[0]}`);
