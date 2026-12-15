@@ -73,7 +73,7 @@ async function callbackCommand(options) {
     if (response.status >= 400) {
       spinner.fail('Callback failed');
       Logger.error(describeApiError(response.data, response.status));
-      if (response.data) {
+      if (response.data && typeof response.data === 'object') {
         console.log(Formatter.json(response.data));
       }
       process.exit(1);

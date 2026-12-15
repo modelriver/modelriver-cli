@@ -6,8 +6,8 @@ This guide explains how to test the CLI against the live ModelRiver production e
 
 1. **API Key**: You need a valid API key from [ModelRiver Console](https://console.modelriver.com).
    - Key should start with `mr_live_` or `mr_test_`.
-3. **A CLI webhook** (for Options A and B): in the console, Webhooks > Create webhook > Webhook Type: **Localhost (CLI)**. `forward` and `listen` only receive events for webhooks of that type, and warn at startup when the project has none.
 2. **Node.js 22.12 or later** (`node --version`). CLI 2.0 does not run on older Node.
+3. **A CLI webhook** (for Options A and B): in the console, Webhooks > Create webhook > Webhook Type: **Localhost (CLI)**. `forward` and `listen` only receive events for webhooks of that type, and warn at startup when the project has none.
 
 ## Setup (Terminal 1)
 
@@ -122,7 +122,7 @@ Checks worth doing:
 - A tool that returns a non-UTF-8 body (e.g. raw image bytes) sends its status with no body.
 - In a folder with a `.modelriverrc` that sets `api_key`, `modelriver tools` refuses to start unless you pass `--api-key`, set `MODELRIVER_API_KEY`, or have a key in `~/.modelriver/config.json`.
 - Up to 5 connected sessions per API key owner per project. Start six with `--new-session` (in six terminals; without it each one rejoins the same saved session): the sixth is refused while 5 are connected. Disconnected sessions are replaced, oldest first.
-- Revoke or pause the API key while `modelriver tools` (or `listen`) runs: it stops with the server's reason (`api_key_revoked`, `api_key_paused`) and exits with code 1. With a second key of yours still running another CLI in the project, that one reconnects on its own.
+- Revoke or pause the API key while `modelriver tools` (or `listen`) runs: it stops with the server's reason (`api_key_revoked`, `api_key_paused`) and exits with code 1. With a second key of yours still running another CLI in the project, that one reconnects on its own, also when you revoke several keys one after another.
 - Restart `modelriver tools` and it rejoins the saved session (ID shown as `cts_…1234`). If the saved session has less than an hour left, it opens a new one instead. When a session reaches its expiry time, the CLI says it expired and exits with code 1.
 - Start several `modelriver tools --new-session` at once (same key and target): `~/.modelriver/tool-sessions.json` stays valid JSON, `0600`, and keeps the newest session.
 - In a folder with a `.modelriverrc` that sets `api_key`, `modelriver login` does not offer that key as the default. After `modelriver login --api-url http://localhost:4000`, commands in that folder use the saved URL.

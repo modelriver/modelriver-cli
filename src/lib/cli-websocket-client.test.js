@@ -302,24 +302,56 @@ describe('CLIWebSocketClient', () => {
     log.mockRestore();
   });
 
-  it('treats a second 1000 close within a minute as final, instead of reconnecting in a loop', async () => {
+  // Closes the newest connection with 1000 and waits for the client's close event.
+  async function closeNormally(closes) {
+    const seen = closes.length;
+    server.connections[server.connections.length - 1].close(1000, 'bye');
+    await waitFor(() => closes.length === seen + 1);
+  }
+
+  it('reconnects after every 1000 close of a connection that lasted (keys revoked one after another)', async () => {
     const log = jest.spyOn(console, 'log').mockImplementation(() => {});
     const refreshToken = jest.fn(async () => ({ ws_token: 'tok-2' }));
     client = new CLIWebSocketClient(server.url, 'tok-1', false, {
-      refreshToken, reconnectDelayMs: 10, maxReconnectAttempts: Infinity,
+      refreshToken, reconnectDelayMs: 5, maxReconnectAttempts: Infinity, stableConnectionMs: 0,
     });
     await client.connect();
     const closes = [];
     client.onClient('close', (...args) => closes.push(args));
 
-    const reconnected = new Promise((resolve) => client.onClient('reconnect', resolve));
-    server.connections[0].close(1000, 'once');
-    await reconnected;
-    server.connections[1].close(1000, 'twice');
-    await waitFor(() => closes.length === 2);
-    expect(closes.map((c) => c[2])).toEqual([true, false]);
+    for (let i = 1; i <= 6; i += 1) {
+      const reconnected = new Promise((resolve) => client.onClient('reconnect', resolve));
+      await closeNormally(closes);
+      await reconnected;
+      expect(server.connections).toHaveLength(i + 1);
+    }
+    expect(closes.map((c) => c[2])).toEqual([true, true, true, true, true, true]);
+    // Each connection lasted, so every reconnect was a first attempt
+    expect(client.reconnectAttempts).toBe(1);
+    log.mockRestore();
+  });
+
+  it('gives up after four 1000 closes in a row of connections that did not last', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const refreshToken = jest.fn(async () => ({ ws_token: 'tok-2' }));
+    client = new CLIWebSocketClient(server.url, 'tok-1', false, {
+      refreshToken, reconnectDelayMs: 5, maxReconnectAttempts: Infinity,
+    });
+    await client.connect();
+    const closes = [];
+    client.onClient('close', (...args) => closes.push(args));
+
+    for (let i = 1; i <= 3; i += 1) {
+      const reconnected = new Promise((resolve) => client.onClient('reconnect', resolve));
+      await closeNormally(closes);
+      await reconnected;
+    }
+    // The backoff grew: these connections did not count as working
+    expect(client.reconnectAttempts).toBe(3);
+    await closeNormally(closes);
+    expect(closes.map((c) => c[2])).toEqual([true, true, true, false]);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(server.connections).toHaveLength(2);
+    expect(server.connections).toHaveLength(4);
     log.mockRestore();
   });
 

@@ -54,7 +54,22 @@ async function triggerCommand(options) {
       spinner.text = 'Sending async request...';
     }
 
-    const response = await apiClient.createAsyncRequest(requestPayload);
+    let response;
+    try {
+      response = await apiClient.createAsyncRequest(requestPayload);
+    } catch (error) {
+      // No request, so nothing for the new webhook to receive: take it away again
+      if (webhookResponse && webhookResponse.id) {
+        spinner.fail('Async request failed');
+        try {
+          await apiClient.deleteWebhook(webhookResponse.id);
+          Logger.info('> The webhook created for this request was deleted again.');
+        } catch (deleteError) {
+          Logger.warning(`> Webhook ${webhookResponse.id} was created and could not be deleted: delete it in the ModelRiver console (Webhooks).`);
+        }
+      }
+      throw error;
+    }
 
     spinner.succeed('Async request created');
 

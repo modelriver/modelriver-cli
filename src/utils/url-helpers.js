@@ -147,7 +147,7 @@ function checkApiUrl(apiUrl) {
     return stripApiPath(checkApiUrlScheme(apiUrl));
 }
 
-const API_PATH_SUFFIX = /\/(?:api\/v1|api|v1)\/?$/;
+const API_PATH_SUFFIX = /\/(?:api\/v1|api|v1)\/?$/i;
 
 function stripApiPath(apiUrl) {
     return apiUrl.replace(API_PATH_SUFFIX, '').replace(/\/$/, '');
@@ -174,8 +174,8 @@ function apiPathFor(apiUrl) {
         return '/v1';
     }
     const path = url.pathname.replace(/\/$/, '');
-    if (/\/api(?:\/v1)?$/.test(path)) return '/api/v1';
-    if (/\/v1$/.test(path)) return '/v1';
+    if (/\/api(?:\/v1)?$/i.test(path)) return '/api/v1';
+    if (/\/v1$/i.test(path)) return '/v1';
     return isLoopbackHost(url.hostname) ? '/api/v1' : '/v1';
 }
 
@@ -267,6 +267,7 @@ module.exports = {
     checkApiUrl,
     checkApiUrlScheme,
     apiPathFor,
+    stripApiPath,
     checkWebSocketUrl,
     normalizeWebSocketUrl,
     isLoopbackHost,

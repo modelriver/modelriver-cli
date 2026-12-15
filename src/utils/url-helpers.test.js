@@ -237,6 +237,13 @@ describe('normalizeWebSocketUrl', () => {
 describe('apiPathFor', () => {
   const { apiPathFor } = require('./url-helpers');
 
+  it('reads the path whatever its case', () => {
+    const { checkApiUrl } = require('./url-helpers');
+    expect(apiPathFor('http://localhost:8080/V1')).toBe('/v1');
+    expect(apiPathFor('https://ai.example.com/API/V1/')).toBe('/api/v1');
+    expect(checkApiUrl('http://localhost:8080/V1')).toBe('http://localhost:8080');
+  });
+
   it('uses /v1 for any host but loopback: cloud, staging, self-hosted', () => {
     expect(apiPathFor('https://api.modelriver.com')).toBe('/v1');
     expect(apiPathFor('https://staging.modelriver.com')).toBe('/v1');

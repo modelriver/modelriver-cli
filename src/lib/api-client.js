@@ -54,6 +54,15 @@ class ApiClient {
         return status < 500; // Don't throw on 4xx errors, we'll handle them
       }
     });
+
+    // axios throws for a 5xx with only the status in its message: give
+    // those the server's reason too.
+    this.client.interceptors.response.use(undefined, (error) => {
+      if (error && error.response && !(error instanceof ApiError)) {
+        throw new ApiError('Request failed', error.response);
+      }
+      throw error;
+    });
   }
 
 

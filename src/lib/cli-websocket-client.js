@@ -6,8 +6,12 @@ const { isAccessRefused } = require('../utils/api-errors');
 const DEFAULT_PUSH_TIMEOUT_MS = 10000;
 const HEARTBEAT_INTERVAL_MS = 30000;
 const MAX_RECONNECT_DELAY_MS = 30000;
-// A second normal (1000) close this soon after one is final; see the close handler.
-const NORMAL_CLOSE_WINDOW_MS = 60000;
+// A connection that lasted this long counts as working: the next reconnect
+// starts the backoff again. A shorter one doesn't; see the close handler.
+const STABLE_CONNECTION_MS = 10000;
+// This many normal (1000) closes in a row, each of a connection that didn't
+// last, are final: the server keeps ending the connection.
+const MAX_QUICK_NORMAL_CLOSES = 4;
 
 /**
  * Error for a push the server answered with `status: "error"`, or that got no
@@ -45,6 +49,7 @@ class CLIWebSocketClient {
    * @param {number} [options.pushTimeoutMs]
    * @param {number} [options.maxReconnectAttempts]
    * @param {number} [options.reconnectDelayMs] - first backoff step
+   * @param {number} [options.stableConnectionMs] - how long a connection must last to reset the backoff
    * @param {number} [options.heartbeatIntervalMs]
    */
   constructor(websocketUrl, token, verbose = false, options = {}) {
@@ -71,7 +76,8 @@ class CLIWebSocketClient {
     this.hasConnected = false;
     this.closing = false;
     this.accessEnded = false;
-    this.normalCloses = []; // times of recent 1000 closes from the server
+    this.stableConnectionMs = options.stableConnectionMs ?? STABLE_CONNECTION_MS;
+    this.quickNormalCloses = 0;
 
     // Kept for callers that read it (listen.js); the last topic joined.
     this.channel = null;
@@ -117,11 +123,12 @@ class CLIWebSocketClient {
       const ws = new WebSocket(url);
       this.ws = ws;
       let opened = false;
+      let openedAt = 0;
 
       ws.on('open', () => {
         opened = true;
+        openedAt = Date.now();
         this.hasConnected = true;
-        this.reconnectAttempts = 0;
         this.startHeartbeat();
         resolve();
       });
@@ -159,16 +166,21 @@ class CLIWebSocketClient {
         // (an API key of theirs was revoked: sockets opened with their other
         // keys are meant to reconnect) and when it stops without draining.
         // With refreshToken the reconnect asks for a new token, and that
-        // request says whether access has ended. Without it, 1000 is final;
-        // so is a second 1000 within a minute, rather than a reconnect loop
-        // against a server that keeps closing.
-        let finalClose = false;
-        if (code === 1000 && !this.closing) {
-          const now = Date.now();
-          this.normalCloses = this.normalCloses.filter((at) => now - at < NORMAL_CLOSE_WINDOW_MS);
-          this.normalCloses.push(now);
-          finalClose = !this.refreshToken || this.normalCloses.length > 1;
+        // request says whether access has ended; so a 1000 close is not
+        // final by itself (several keys may be revoked one after another).
+        // Without refreshToken it is.
+        //
+        // The backoff starts again only after a connection that lasted. A
+        // server that accepts and then closes at once is retried more and
+        // more slowly, and given up on after a few normal closes in a row.
+        const lasted = opened && Date.now() - openedAt >= this.stableConnectionMs;
+        if (lasted) {
+          this.reconnectAttempts = 0;
+          this.quickNormalCloses = 0;
         }
+        if (code === 1000 && opened && !lasted && !this.closing) this.quickNormalCloses += 1;
+        const finalClose = code === 1000 &&
+          (!this.refreshToken || this.quickNormalCloses >= MAX_QUICK_NORMAL_CLOSES);
         const willReconnect = !this.closing && !this.accessEnded && this.hasConnected && !finalClose;
         this.emit('close', code, reason ? reason.toString() : '', willReconnect);
         if (willReconnect) {

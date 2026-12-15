@@ -1,5 +1,6 @@
 const WebSocket = require('ws');
 const { checkWebSocketUrl } = require('../utils/url-helpers');
+const { plainText } = require('../utils/tool-approvals');
 
 class WebSocketClient {
   constructor(websocketUrl, token, verbose = false) {
@@ -133,7 +134,7 @@ class WebSocketClient {
               const reason = typeof response === 'string'
                 ? response
                 : (response && (response.reason || response.message)) || (response ? JSON.stringify(response) : 'Unknown error');
-              reject(new Error(`Failed to join channel: ${reason}`));
+              reject(new Error(`Failed to join channel: ${plainText(reason)}`));
             }
           }
         } catch (error) {

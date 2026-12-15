@@ -173,13 +173,13 @@ describe('modelriver tools (end to end)', () => {
     return hits;
   }
 
-  function runCli(args, { env = {}, cwd } = {}) {
+  function runCli(args, { env = {}, cwd, timeoutMs = 10000 } = {}) {
     child = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...process.env, ...env } });
     let output = '';
     child.stdout.on('data', (d) => { output += d; });
     child.stderr.on('data', (d) => { output += d; });
     const exited = new Promise((resolve) => child.on('exit', (code) => resolve({ code, output })));
-    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`CLI did not exit. Output:\n${output}`)), 10000).unref());
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`CLI did not exit. Output:\n${output}`)), timeoutMs).unref());
     return Promise.race([exited, timeout]);
   }
 
@@ -628,18 +628,21 @@ describe('modelriver tools (end to end)', () => {
       { env: { MODELRIVER_API_KEY: 'mr_test_e2e_abcdefghijklmnopqrstuvwxyz' } }
     );
     expect(output).toContain('Tool forwarding active');
-    expect(output).toContain("ModelRiver ended this connection. Failed to connect CLI: This API key was revoked on 2026-12-15 10:00 UTC and can't be used again. (api_key_revoked)");
+    expect(output).toContain("ModelRiver ended this connection. This API key was revoked on 2026-12-15 10:00 UTC and can't be used again. (api_key_revoked)");
     expect(code).toBe(1);
   }, 15000);
 
-  it('exits non-zero when the server closes the socket normally (code 1000)', async () => {
-    await startApi((ws) => setTimeout(() => ws.close(1000, 'session ended'), 50));
+  it('exits non-zero when the server keeps closing the socket normally (code 1000)', async () => {
+    // It reconnects (1s, 2s, 4s apart) while new tokens are given, and gives
+    // up at the fourth close in a row of a connection that didn't last.
+    const hits = await startApi((ws) => setTimeout(() => ws.close(1000, 'session ended'), 50));
     const { code, output } = await runCli(
       ['tools', '--forward-to', 'http://localhost:3000', '--api-url', `http://localhost:${api.address().port}`],
-      { env: { MODELRIVER_API_KEY: 'mr_test_e2e_abcdefghijklmnopqrstuvwxyz' } }
+      { env: { MODELRIVER_API_KEY: 'mr_test_e2e_abcdefghijklmnopqrstuvwxyz' }, timeoutMs: 25000 }
     );
     expect(output).toContain('Tool forwarding active');
     expect(output).toMatch(/server closed the connection \(code 1000: session ended\)/);
+    expect(hits.filter((hit) => hit.includes('/cli/connect'))).toHaveLength(4);
     expect(code).toBe(1);
-  }, 15000);
+  }, 30000);
 });

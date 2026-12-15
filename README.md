@@ -166,6 +166,9 @@ modelriver forward
 # Override the port of the saved forward URL
 modelriver forward --port 4001
 
+# Another API key or API URL than the saved ones
+modelriver forward -k mr_live_... --api-url https://modelriver.example.com
+
 # Verbose output
 modelriver forward --verbose
 ```
@@ -346,7 +349,7 @@ Channel Details
 > Or use "modelriver websocket" to connect and receive responses
 ```
 
-The secret of a webhook created with `--webhook-url` is masked. Add `--show-secret` to print it once in full. The webhook stays registered and receives every response of the project until you delete it in the console (Webhooks).
+The secret of a webhook created with `--webhook-url` is masked. Add `--show-secret` to print it once in full. The webhook stays registered and receives every response of the project until you delete it in the console (Webhooks). If the request itself is refused, the CLI deletes the webhook again.
 
 ### `modelriver tools` - Test Hosted Tools on Your Machine
 
@@ -647,7 +650,7 @@ The API key was revoked, expired or paused, or the member who created it left th
 
 ### Every request gets a 404 from a self-hosted server
 
-Self-hosted releases serve the API under `/v1`. On localhost, give the API URL with it: `--api-url http://localhost:8080/v1`. See "Self-hosted ModelRiver" above.
+The CLI then says `Nothing answers at <URL>: check the API URL`. Self-hosted releases serve the API under `/v1`. On localhost, give the API URL with it: `--api-url http://localhost:8080/v1`. See "Self-hosted ModelRiver" above.
 
 ### "Webhook signature verification failed"
 

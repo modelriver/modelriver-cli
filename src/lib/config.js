@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { stripApiPath } = require('../utils/url-helpers');
 
 const DEFAULT_API_URL = 'https://api.modelriver.com';
 const CONFIG_DIR_MODE = 0o700;
@@ -168,7 +169,8 @@ class Config {
   }
 
   getWebSocketUrl() {
-    const apiUrl = this.getApiUrl();
+    // Without the API path a saved URL may end in (/v1, /api/v1)
+    const apiUrl = stripApiPath(this.getApiUrl());
     // Convert http:// to ws:// and https:// to wss://
     if (apiUrl.startsWith('https://')) {
       return apiUrl.replace('https://', 'wss://');

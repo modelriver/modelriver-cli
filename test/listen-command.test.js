@@ -66,8 +66,8 @@ describe('modelriver listen (end to end)', () => {
     return hits;
   }
 
-  function runCli(args, { until, env = {} } = {}) {
-    child = spawn(process.execPath, [CLI, ...args], { env: { ...process.env, MODELRIVER_API_KEY: API_KEY, ...env } });
+  function runCli(args, { until, env = {}, cwd } = {}) {
+    child = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...process.env, MODELRIVER_API_KEY: API_KEY, ...env } });
     let output = '';
     let matched;
     const reached = new Promise((resolve) => { matched = resolve; });
@@ -91,7 +91,7 @@ describe('modelriver listen (end to end)', () => {
     });
     const { code, output } = await runCli(['listen', '--forward', '--api-url', `http://localhost:${api.address().port}`]);
     expect(output).toContain('Webhook forwarding active');
-    expect(output).toContain('Webhook forwarding stopped: ModelRiver ended this connection. Failed to connect CLI: This API key is paused. (api_key_paused)');
+    expect(output).toContain('Webhook forwarding stopped: ModelRiver ended this connection. This API key is paused. (api_key_paused)');
     expect(code).toBe(1);
   }, 15000);
 
@@ -126,6 +126,20 @@ describe('modelriver listen (end to end)', () => {
       env: { MODELRIVER_CONFIG_DIR: configDir },
     });
     expect(output).toContain('Forwarding webhooks to http://localhost:4001/webhook/modelriver');
+    fs.rmSync(configDir, { recursive: true, force: true });
+  }, 15000);
+
+  it('says so when the API key comes from a .modelriverrc in the folder', async () => {
+    await startApi({ webhooks: [{ id: 'w1', delivery_type: 'cli', enabled: true }] });
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'modelriver-rc-'));
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'modelriver-home-'));
+    fs.writeFileSync(path.join(folder, '.modelriverrc'), JSON.stringify({ api_key: API_KEY }));
+    const { output } = await runCli(
+      ['listen', '--forward', '--api-url', `http://localhost:${api.address().port}`],
+      { until: /Press Ctrl\+C/, cwd: folder, env: { MODELRIVER_API_KEY: '', MODELRIVER_CONFIG_DIR: configDir } }
+    );
+    expect(output).toMatch(/Using the API key from .*\.modelriverrc \(not the one saved by "modelriver login"\)/);
+    fs.rmSync(folder, { recursive: true, force: true });
     fs.rmSync(configDir, { recursive: true, force: true });
   }, 15000);
 

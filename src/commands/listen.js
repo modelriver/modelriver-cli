@@ -29,6 +29,11 @@ async function listenCommand(options) {
     if (!apiKey) {
       const config = require('../lib/config');
       apiKey = config.getApiKey();
+      // Say so when the key is the folder's, not the one saved by login: the
+      // project it belongs to is the one whose webhooks arrive here.
+      if (apiKey && !process.env.MODELRIVER_API_KEY && apiKey === config.getLocalRcApiKey()) {
+        Logger.warning(`\n> Using the API key from ${config.getLocalRcPath()} (not the one saved by "modelriver login").`);
+      }
     }
 
     if (!apiKey) {
@@ -339,7 +344,7 @@ async function listenCommand(options) {
     });
 
     wsClient.onClient('access_ended', (error) => {
-      stop(`Webhook forwarding stopped: ModelRiver ended this connection. ${error.message}`);
+      stop(`Webhook forwarding stopped: ModelRiver ended this connection. ${error.reason || error.message}`);
     });
 
     wsClient.onClient('reconnect_failed', () => {

@@ -38,6 +38,24 @@ describe('describeApiError', () => {
   });
 });
 
+describe('describeApiError: bodies that are not ModelRiver\'s', () => {
+  it('shows a short text body and ignores a page', () => {
+    expect(describeApiError('Forbidden\n', 403)).toBe('Forbidden');
+    expect(describeApiError('<!doctype html><html><body>Not found</body></html>', 404)).toBe('HTTP 404');
+    expect(describeApiError('  <html>', 502)).toBe('HTTP 502');
+    expect(describeApiError('x'.repeat(301), 500)).toBe('HTTP 500');
+    expect(describeApiError('', 502)).toBe('HTTP 502');
+  });
+
+  it('reads the server\'s default error body', () => {
+    expect(describeApiError({ errors: { detail: 'Not Found' } }, 404)).toBe('Not Found');
+    expect(describeApiError({ errors: { url: ['must be https'] } }, 422)).toBe('HTTP 422');
+    expect(describeApiErrorDetails({ errors: { url: ['must be https'] } })).toBe('{"url":["must be https"]}');
+    expect(describeApiErrorDetails({ errors: { detail: 'Not Found' } })).toBeNull();
+    expect(describeApiError({ errors: ['a'] }, 400)).toBe('HTTP 400');
+  });
+});
+
 describe('describeApiErrorDetails', () => {
   it('gives object details as JSON, and nothing for empty ones', () => {
     expect(describeApiErrorDetails({ details: { limit_usd: '5.00' } })).toBe('{"limit_usd":"5.00"}');
@@ -56,6 +74,26 @@ describe('checkResponse / ApiError', () => {
     expect(error.message).toBe('Failed to connect CLI: Revoked. (api_key_revoked)');
     expect(error.status).toBe(401);
     expect(error.code).toBe('api_key_revoked');
+  });
+
+  it('keeps the reason on its own, for messages that say what was being done themselves', () => {
+    const error = new ApiError('Failed to connect CLI', { status: 401, data: { code: 'api_key_paused', message: 'This API key is paused.' } });
+    expect(error.reason).toBe('This API key is paused. (api_key_paused)');
+  });
+
+  it('names the URL for a 404 that is not the API\'s own', () => {
+    const config = { method: 'post', baseURL: 'http://localhost:8080/', url: '/api/v1/cli/connect?x=1' };
+    const page = new ApiError('Failed to connect CLI', { status: 404, data: '<html>…</html>', config });
+    expect(page.message).toBe('Failed to connect CLI: HTTP 404. Nothing answers at POST http://localhost:8080/api/v1/cli/connect: ' +
+      'check the API URL (a self-hosted server reached on localhost needs /v1 on the end)');
+    const noRoute = new ApiError('Failed', { status: 404, data: { errors: { detail: 'Not Found' } }, config });
+    expect(noRoute.message).toContain('Failed: Not Found. Nothing answers at POST http://localhost:8080/api/v1/cli/connect');
+    // The API's own 404 (it has a code), another status, an absolute URL
+    expect(new ApiError('Failed', { status: 404, data: { error: 'webhook_not_found' }, config }).message).toBe('Failed: webhook_not_found');
+    expect(new ApiError('Failed', { status: 403, data: '<html>', config }).message).toBe('Failed: HTTP 403');
+    expect(new ApiError('Failed', { status: 404, data: null, config: { method: 'get', baseURL: 'http://a', url: 'https://b.example/v1/x' } }).message)
+      .toContain('Nothing answers at GET https://b.example/v1/x:');
+    expect(new ApiError('Failed', { status: 404, data: null }).message).toBe('Failed: HTTP 404');
   });
 
   it('counts 401 and 403 as access refused, nothing else', () => {

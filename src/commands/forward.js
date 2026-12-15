@@ -27,15 +27,15 @@ async function forwardCommand(options) {
     }
 
     // Check if env var is overriding the config
-    if (process.env.MODELRIVER_API_KEY) {
+    if (process.env.MODELRIVER_API_KEY && !options.apiKey) {
         Logger.warning('NOTICE: Using API key from MODELRIVER_API_KEY environment variable.');
         Logger.warning('This overrides your logged-in user configuration.');
         Logger.warning('Run `unset MODELRIVER_API_KEY` to use your saved login credentials.\n');
     }
 
     // --port replaces the saved URL's port; otherwise the URL's own is used
-    let targetPort = port ? Number.parseInt(port, 10) : null;
-    if (port && (!Number.isInteger(targetPort) || targetPort < 1 || targetPort > 65535)) {
+    let targetPort = port ? Number(port) : null;
+    if (port && (!/^\d+$/.test(String(port)) || targetPort < 1 || targetPort > 65535)) {
         Logger.error(`Invalid --port "${port}": use a number from 1 to 65535.`);
         process.exit(1);
     }
