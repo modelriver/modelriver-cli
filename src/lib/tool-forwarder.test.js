@@ -218,6 +218,35 @@ describe('forwardToolCall', () => {
     expect(result.ms).toBeLessThan(900);
   });
 
+  it('counts a slow host lookup against timeout_ms and never sends the call late', async () => {
+    const port = new URL(origin).port;
+    const lookup = jest.fn(() => new Promise((resolve) => setTimeout(() => resolve([{ address: '127.0.0.1', family: 4 }]), 300)));
+    const result = await forwardToolCall({ ...baseCall(), timeout_ms: 100 }, { origin: `http://localhost:${port}`, lookup });
+    expect(result).toMatchObject({ status: 0, body: null, error: 'timeout' });
+    expect(result.ms).toBeLessThan(250);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(received).toBeNull();
+  });
+
+  it('gives the local request only what is left of timeout_ms after the lookup', async () => {
+    const port = new URL(origin).port;
+    handler = (req, res) => { setTimeout(() => { if (!res.destroyed) { res.writeHead(200); res.end('late'); } }, 400); };
+    const lookup = jest.fn(() => new Promise((resolve) => setTimeout(() => resolve([{ address: '127.0.0.1', family: 4 }]), 150)));
+    const result = await forwardToolCall({ ...baseCall(), timeout_ms: 300 }, { origin: `http://localhost:${port}`, lookup });
+    expect(result).toMatchObject({ error: 'timeout' });
+    expect(result.ms).toBeLessThan(380);
+  });
+
+  it('stops waiting for the lookup on abort (Ctrl+C)', async () => {
+    const port = new URL(origin).port;
+    const controller = new AbortController();
+    const lookup = jest.fn(() => new Promise(() => {}));
+    setTimeout(() => controller.abort(), 50);
+    const result = await forwardToolCall(baseCall(), { origin: `http://localhost:${port}`, lookup, signal: controller.signal });
+    expect(result).toMatchObject({ status: 0, error: 'connection_failed', aborted: true });
+    expect(result.ms).toBeLessThan(500);
+  });
+
   it('replies timeout when the body never finishes', async () => {
     handler = (req, res) => { res.writeHead(200); res.write('{"partial":'); };
     const result = await forwardToolCall({ ...baseCall(), timeout_ms: 150 }, { origin });

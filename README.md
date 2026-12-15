@@ -8,7 +8,7 @@ A command-line tool for testing webhooks, WebSockets and hosted tools from live/
 
 ## Installation
 
-### From npm (when published)
+### From npm
 
 ```bash
 npm install -g @modelriver/cli
@@ -104,11 +104,17 @@ Create a config file at `~/.modelriver/config.json` or `.modelriverrc` in your p
 
 **Priority**: CLI arguments > Environment variables > Config file > Defaults
 
-A `.modelriverrc` in the current directory **cannot set `api_url`**; the CLI ignores it and prints a warning. Otherwise a repository you check out could send your API key to a server of its choosing. Set the API URL with `--api-url`, `MODELRIVER_API_URL` or `~/.modelriver/config.json`.
+A `.modelriverrc` in the current directory **cannot set `api_url` or `forward_url`**; the CLI ignores them and prints a warning. Otherwise a repository you check out could send your API key, or your project's webhook payloads, to a server of its choosing. Set the API URL with `--api-url`, `MODELRIVER_API_URL` or `~/.modelriver/config.json`, and the forward URL with `modelriver login` or `MODELRIVER_FORWARD_URL`.
+
+A `.modelriverrc` adds to `~/.modelriver/config.json` rather than replacing it: what `modelriver login` saved still applies in that folder, and the rc's own keys (other than the two above) win.
 
 `modelriver tools` also **refuses an `api_key` from a `.modelriverrc`** in the current directory. A cloned repository could plant another account's key there, and that account could then send POST requests to servers on your machine. `tools` takes the key only from `--api-key`, `MODELRIVER_API_KEY` or `~/.modelriver/config.json`. For the same reason `modelriver login` never offers a `.modelriverrc` key as its default (pressing Enter would save it to `config.json`); its default comes only from `MODELRIVER_API_KEY` or `config.json`.
 
 The API URL saved in `~/.modelriver/config.json` (for example by `modelriver login --api-url`) is used in every folder, also where a `.modelriverrc` is present.
+
+### Self-hosted ModelRiver
+
+Point the CLI at your install's API URL, for example `modelriver login --api-url https://modelriver.example.com` (or `--api-url` on a command). The CLI calls `<API URL>/v1/...` on any host other than `localhost`, `127.0.0.0/8` and `::1`. For an install you reach on localhost (a Docker Compose setup, say), add `/v1` to the URL so the CLI doesn't take it for a development server: `--api-url http://localhost:8080/v1`.
 
 ### Command-line options
 
@@ -157,8 +163,11 @@ Forward webhooks using your saved configuration:
 # Simple - uses saved config from login
 modelriver forward
 
-# Override port
+# Override the port of the saved forward URL
 modelriver forward --port 4001
+
+# Another API key or API URL than the saved ones
+modelriver forward -k mr_live_... --api-url https://modelriver.example.com
 
 # Verbose output
 modelriver forward --verbose
@@ -167,6 +176,8 @@ modelriver forward --verbose
 ### `modelriver listen` - Receive Webhooks via WebSocket
 
 Like Stripe CLI, receive webhook events directly via WebSocket - no public URL needed.
+
+ModelRiver sends events over this connection for the project's webhooks with delivery **Localhost (CLI)**. Add one in the console (Webhooks > Create webhook > Webhook Type: Localhost (CLI)); without it nothing arrives, and `listen` says so when it starts.
 
 ```bash
 # Start listening for webhooks (like `stripe listen`)
@@ -185,10 +196,12 @@ modelriver listen --port 3002 --forward --print
 
 **How it works (like Stripe CLI):**
 1. Authenticates with your API key
-2. Gets a secure WebSocket token (valid for 24 hours)
+2. Gets a secure WebSocket token (valid for 24 hours, or until the API key is revoked)
 3. Connects to ModelRiver via WebSocket
 4. Receives webhook events in real-time - no public URL or ngrok required!
 5. Optionally forwards to local server
+
+If the connection drops, or the server restarts, `listen` reconnects with a new token. If the API key was revoked, expired or paused meanwhile, or its owner left the organization, it stops with the server's reason and exits with code 1.
 
 **Example Output:**
 ```
@@ -301,7 +314,7 @@ modelriver trigger --workflow my-workflow --message "Test message"
 # With custom payload (workflow can be in --payload or via --workflow)
 modelriver trigger --workflow my-workflow --payload '{"messages": [...], "metadata": {"ticket_id":"TCK-1"}}'
 
-# Create webhook to receive response
+# Create a webhook (before the request is sent) to receive the response
 modelriver trigger --workflow my-workflow --message "Test" --webhook-url https://webhook.site/your-id
 
 # Print channel details
@@ -336,7 +349,7 @@ Channel Details
 > Or use "modelriver websocket" to connect and receive responses
 ```
 
-The secret of a webhook created with `--webhook-url` is masked. Add `--show-secret` to print it once in full.
+The secret of a webhook created with `--webhook-url` is masked. Add `--show-secret` to print it once in full. The webhook stays registered and receives every response of the project until you delete it in the console (Webhooks). If the request itself is refused, the CLI deletes the webhook again.
 
 ### `modelriver tools` - Test Hosted Tools on Your Machine
 
@@ -366,6 +379,7 @@ Then send a request that names the session:
 {
   "workflow": "my-workflow-with-tools",
   "messages": [{ "role": "user", "content": "What's the weather in Pune?" }],
+  "end_user": { "id": "user_812" },
   "tool_route": { "cli_session": "cts_..." }
 }
 ```
@@ -388,6 +402,7 @@ The CLI prints one line per call (tool, status, time). Add `--print` to also see
 - The CLI waits no longer than the tool's timeout, and stops reading a response once it is larger than the tool's result size limit (`too_large`).
 - A request only goes to the CLI when it names the session in `tool_route`. If the CLI is not connected, the request is refused; ModelRiver never falls back to the tool's real URL.
 - If the CLI disconnects or stops during a run, new tool calls fail at once as tool unavailable. Only calls already sent to the CLI wait, and time out if no result comes back. On Ctrl+C the CLI answers its in-flight calls with `connection_failed` before it exits; a call that arrives after Ctrl+C is not forwarded and is answered `target_refused`, so ModelRiver records it as not sent.
+- If the API key is revoked, expires or is paused while the CLI runs, or its owner leaves the organization, ModelRiver closes the connection; the CLI stops with the server's reason and exits with code 1.
 - The session lasts 24 hours. Treat the session ID like a password while it is valid. When it reaches its expiry time, the CLI says the session expired and exits with code 1; start `modelriver tools` again for a new session ID. If the WebSocket drops, the CLI reconnects with a new token and rejoins the same session. A result that was ready while the CLI was disconnected is sent after the rejoin, as long as the call's timeout hasn't passed, and ModelRiver takes it if the call is still waiting. ModelRiver uses the first result it gets for a call; a later copy (the CLI may have sent one just before the connection dropped) is answered `already_answered` and changes nothing. If the call stopped waiting first, the CLI notes that ModelRiver is no longer waiting for it, and the call is recorded as timed out (as unknown, for a tool that changes something). The CLI never forwards a call to your server twice.
 - **Restarting.** The session is saved in `~/.modelriver/tool-sessions.json` (readable only by you: `0600`, in a `0700` folder). Start `modelriver tools` again with the same API key, API URL and `--forward-to` origin, also after it was killed, and it rejoins that session instead of opening a new one, as long as the session has at least an hour left. With less than an hour left it opens a new one (with a new ID), so a restarted CLI never runs on a session about to end. Requests that already name the session keep working, and a call that was waiting for approval reaches the restarted CLI once it is approved. The session ID is printed in full only when the session is opened; after a restart it is shown as `cts_…1234`. If the saved session can no longer be joined (it expired or was removed), the CLI says so and opens a new one, with a new ID. If hosted tools is off for the organization, it stops with that message and keeps the saved session for later. `--new-session` always opens a new one. Several CLIs can start and stop at the same time: every change to the file is made under a lock (`tool-sessions.json.lock`; a lock left by a CLI that crashed is taken over at once, or after 5 seconds when it came from another machine sharing the folder), and a CLI only removes its own session's record, never a newer one another CLI saved. If the file or its folder is readable by others when it is read, the CLI tightens it back to `0600`/`0700`.
 - **Never twice, across restarts too.** The file also lists the calls the CLI has handed to your server (the latest 1000 per session), written before each call goes out. A restarted CLI answers any of them `connection_failed` without forwarding it. ModelRiver itself never sends a call again: a call that was in flight when the CLI was killed is not re-sent after the restart. It times out, and for a tool that changes something its outcome is recorded as unknown.
@@ -464,27 +479,31 @@ It checks `v2=hex(HMAC-SHA256(secret, "v2.<timestamp>.<call id>.<raw body>"))` a
 
 ### `modelriver test-webhook` - Test Webhook Delivery End-to-End
 
-Test the complete webhook flow - creates a webhook, makes an async request, and waits for the webhook response:
+Test the complete webhook flow - creates a webhook, makes an async request, and waits for the webhook response.
+
+ModelRiver only delivers webhooks to public `https://` URLs, so to receive them on this machine expose a local port with a tunnel such as ngrok. (To receive webhooks here without a public URL, use `modelriver listen`.)
 
 ```bash
-# Start local server and test webhook delivery
-modelriver test-webhook --workflow my-workflow --message "Test"
+# Terminal 1: expose the CLI's local server
+ngrok http 3001
 
-# Use custom webhook URL (e.g., your local server or webhook.site)
-modelriver test-webhook --workflow my-workflow --message "Test" --webhook-url http://localhost:4000/webhook/modelriver
+# Terminal 2: the CLI listens on 3001 and registers the ngrok URL
+modelriver test-webhook --workflow my-workflow --message "Test" --webhook-url https://<your-ngrok-host>/webhook
+
+# Send to another public URL (e.g. webhook.site) instead
+modelriver test-webhook --workflow my-workflow --message "Test" --webhook-url https://webhook.site/your-id
 
 # With custom secret and port
-modelriver test-webhook --workflow my-workflow --message "Test" --port 3002 --secret my-secret
-
-# Verbose output
-modelriver test-webhook --workflow my-workflow --message "Test" --verbose
+modelriver test-webhook --workflow my-workflow --message "Test" --webhook-url https://<your-ngrok-host>/webhook --port 3002 --secret my-secret
 ```
+
+With an ngrok URL the CLI starts its local server, waits for the response (up to 5 minutes), and deletes the webhook when it is done. With another URL it can't see the delivery, so it leaves the webhook registered and says so: delete it in the console (Webhooks) when you no longer need it. Without `--webhook-url` the command only works against a local ModelRiver server.
 
 **Options:**
 - `-w, --workflow <name>` - Workflow name (required)
 - `-m, --message <text>` - Test message
 - `-P, --payload <json>` - Custom JSON payload
-- `-u, --webhook-url <url>` - Webhook URL (starts local server on --port if not provided)
+- `-u, --webhook-url <url>` - Public https webhook URL; an ngrok URL also starts the local server on `--port`
 - `-s, --secret <secret>` - Webhook secret (auto-generated if not provided)
 - `-p, --port <port>` - Local server port (default: 3001)
 - `-v, --verbose` - Verbose output
@@ -625,13 +644,21 @@ The server gave a WebSocket URL with plain `ws://` for a host other than this ma
 
 Use an `https://` API URL. Only `localhost`, `127.0.0.0/8` and `::1` may use `http://`.
 
+### "ModelRiver ended this connection"
+
+The API key was revoked, expired or paused, or the member who created it left the organization. The message after it is the server's reason. Resume the key, or create a new one in the console, then start the command again.
+
+### Every request gets a 404 from a self-hosted server
+
+The CLI then says `Nothing answers at <URL>: check the API URL`. Self-hosted releases serve the API under `/v1`. On localhost, give the API URL with it: `--api-url http://localhost:8080/v1`. See "Self-hosted ModelRiver" above.
+
 ### "Webhook signature verification failed"
 
 - Ensure the secret matches exactly (no extra spaces)
 - Verify timestamp is recent (within 5 minutes). The CLI rejects signatures whose timestamp is more than 5 minutes from now, as a receiver should; `modelriver webhook verify` says so when only the timestamp is the problem
 - Check that payload structure matches expected format
 
-**Note**: The CLI does not support creating permanent webhooks. Use the ModelRiver dashboard to create webhooks for production use. The CLI only creates temporary webhooks for testing (via `listen` and `test-webhook` commands), which are automatically cleaned up.
+**Note**: Use the ModelRiver console to create webhooks for production use. `test-webhook` with an ngrok URL deletes the webhook it creates when it is done; `trigger --webhook-url` and `test-webhook` with another URL leave theirs registered (they say so), to be deleted in the console. `listen` creates none.
 
 ## API Endpoints
 
@@ -649,8 +676,10 @@ The CLI uses these ModelRiver API endpoints:
 - `POST /v1/ai/tool-calls/:call_id/approve` and `/reject` - Decide it (`modelriver tools approve|reject`)
 - `POST /v1/callback/:channel_id` - Complete event-driven callback
 
-**Development** (localhost or custom API URL):
-- Same endpoints but with `/api/v1` prefix instead of `/v1`
+The same paths are used on a self-hosted install's API URL.
+
+**Development** (a ModelRiver server run with `mix phx.server` on localhost):
+- Same endpoints but with `/api/v1` prefix instead of `/v1`. An API URL that ends in `/api/v1` or `/v1` sets the prefix explicitly.
 
 ## Development
 

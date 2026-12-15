@@ -136,12 +136,20 @@ describe('modelriver tools (end to end)', () => {
   }, 15000);
 
   // Mock API + socket; `onJoin(ws, msg)` runs after an ok join reply.
-  async function startApi(onJoin = () => {}) {
+  // `connect(n)` may answer the nth /cli/connect: [status, body]
+  async function startApi(onJoin = () => {}, { connect } = {}) {
     const hits = [];
+    let connects = 0;
     api = http.createServer((req, res) => {
       hits.push(req.url);
       res.setHeader('content-type', 'application/json');
       if (req.url === '/api/v1/cli/connect') {
+        connects += 1;
+        const answer = connect && connect(connects);
+        if (answer) {
+          res.writeHead(answer[0]);
+          return res.end(JSON.stringify(answer[1]));
+        }
         res.writeHead(200);
         return res.end(JSON.stringify({ ws_token: 'ws-tok', websocket_url: `ws://127.0.0.1:${api.address().port}/cli` }));
       }
@@ -165,13 +173,13 @@ describe('modelriver tools (end to end)', () => {
     return hits;
   }
 
-  function runCli(args, { env = {}, cwd } = {}) {
+  function runCli(args, { env = {}, cwd, timeoutMs = 10000 } = {}) {
     child = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...process.env, ...env } });
     let output = '';
     child.stdout.on('data', (d) => { output += d; });
     child.stderr.on('data', (d) => { output += d; });
     const exited = new Promise((resolve) => child.on('exit', (code) => resolve({ code, output })));
-    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`CLI did not exit. Output:\n${output}`)), 10000).unref());
+    const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error(`CLI did not exit. Output:\n${output}`)), timeoutMs).unref());
     return Promise.race([exited, timeout]);
   }
 
@@ -607,14 +615,34 @@ describe('modelriver tools (end to end)', () => {
     expect(output).toMatch(/cancel_order \[write\] → 200 \d+ms/);
   }, 15000);
 
-  it('exits non-zero when the server closes the socket normally (code 1000)', async () => {
-    await startApi((ws) => setTimeout(() => ws.close(1000, 'session ended'), 50));
+  it('stops with the server\'s reason when the API key is revoked while it runs', async () => {
+    // The server closes the socket with 1000 on a revoke; the new-token request then says why.
+    await startApi((ws) => setTimeout(() => ws.close(1000), 50), {
+      connect: (n) => n > 1 && [401, {
+        error: 'API key has been revoked', code: 'api_key_revoked',
+        message: 'This API key was revoked on 2026-12-15 10:00 UTC and can\'t be used again.',
+      }],
+    });
     const { code, output } = await runCli(
       ['tools', '--forward-to', 'http://localhost:3000', '--api-url', `http://localhost:${api.address().port}`],
       { env: { MODELRIVER_API_KEY: 'mr_test_e2e_abcdefghijklmnopqrstuvwxyz' } }
     );
     expect(output).toContain('Tool forwarding active');
-    expect(output).toMatch(/server closed the connection \(code 1000: session ended\)/);
+    expect(output).toContain("ModelRiver ended this connection. This API key was revoked on 2026-12-15 10:00 UTC and can't be used again. (api_key_revoked)");
     expect(code).toBe(1);
   }, 15000);
+
+  it('exits non-zero when the server keeps closing the socket normally (code 1000)', async () => {
+    // It reconnects (1s, 2s, 4s apart) while new tokens are given, and gives
+    // up at the fourth close in a row of a connection that didn't last.
+    const hits = await startApi((ws) => setTimeout(() => ws.close(1000, 'session ended'), 50));
+    const { code, output } = await runCli(
+      ['tools', '--forward-to', 'http://localhost:3000', '--api-url', `http://localhost:${api.address().port}`],
+      { env: { MODELRIVER_API_KEY: 'mr_test_e2e_abcdefghijklmnopqrstuvwxyz' }, timeoutMs: 25000 }
+    );
+    expect(output).toContain('Tool forwarding active');
+    expect(output).toMatch(/server closed the connection \(code 1000: session ended\)/);
+    expect(hits.filter((hit) => hit.includes('/cli/connect'))).toHaveLength(4);
+    expect(code).toBe(1);
+  }, 30000);
 });

@@ -179,6 +179,43 @@ function copyHeaders(headers) {
   return out;
 }
 
+const LOOKUP_TIMED_OUT = Symbol('lookup timed out');
+const LOOKUP_ABORTED = Symbol('lookup aborted');
+
+/**
+ * The promise's outcome, unless `ms` pass or the signal aborts first: then it
+ * rejects with LOOKUP_TIMED_OUT or LOOKUP_ABORTED (the promise is left to
+ * settle on its own).
+ * @param {Promise} promise
+ * @param {number} ms
+ * @param {AbortSignal} [signal]
+ * @returns {Promise}
+ */
+function settleBy(promise, ms, signal) {
+  return new Promise((resolve, reject) => {
+    let onAbort = null;
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(LOOKUP_TIMED_OUT);
+    }, ms);
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    };
+    if (signal) {
+      onAbort = () => {
+        cleanup();
+        reject(LOOKUP_ABORTED);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    promise.then(
+      (value) => { cleanup(); resolve(value); },
+      (error) => { cleanup(); reject(error); }
+    );
+  });
+}
+
 /**
  * Forward one tool call to the local endpoint.
  *
@@ -197,14 +234,35 @@ async function forwardToolCall(call, { origin, lookup, signal } = {}) {
   const timeoutMs = callTimeoutMs(call);
   const maxBytes = clampNumber(call.max_result_bytes, SERVER_RESULT_LIMIT_BYTES, 1, SERVER_RESULT_LIMIT_BYTES);
 
+  // The deadline counts from now: a slow lookup of the host uses it up too,
+  // so the call never runs after ModelRiver has stopped waiting for it.
+  const deadline = started + timeoutMs;
+  const timeoutResult = { status: 0, body: null, error: 'timeout', message: `No complete response within ${timeoutMs}ms` };
+  const abortedResult = {
+    status: 0, body: null, error: 'connection_failed', message: 'Stopped before the local server answered', aborted: true,
+  };
+
   let target;
-  let resolved;
   try {
     target = buildTargetUrl(origin, call.path);
-    resolved = await resolveLoopback(target.hostname, lookup);
   } catch (error) {
     return done({ status: 0, body: null, error: 'target_refused', message: error.message });
   }
+  if (signal && signal.aborted) return done({ ...abortedResult, url: target.href });
+
+  let resolved;
+  try {
+    resolved = await settleBy(resolveLoopback(target.hostname, lookup), timeoutMs, signal);
+  } catch (error) {
+    if (error === LOOKUP_TIMED_OUT) return done({ ...timeoutResult, url: target.href });
+    if (error === LOOKUP_ABORTED) return done({ ...abortedResult, url: target.href });
+    return done({ status: 0, body: null, error: 'target_refused', message: error.message });
+  }
+
+  // Ctrl+C may have come between the lookup and now
+  if (signal && signal.aborted) return done({ ...abortedResult, url: target.href });
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) return done({ ...timeoutResult, url: target.href });
 
   const body = typeof call.body === 'string' ? call.body : JSON.stringify(call.body ?? null);
   const bodyBuffer = Buffer.from(body, 'utf8');
@@ -213,11 +271,6 @@ async function forwardToolCall(call, { origin, lookup, signal } = {}) {
   headers.host = target.host;
 
   const transport = target.protocol === 'https:' ? https : http;
-  const abortedResult = {
-    status: 0, body: null, error: 'connection_failed', message: 'Stopped before the local server answered', aborted: true,
-  };
-
-  if (signal && signal.aborted) return done({ ...abortedResult, url: target.href });
 
   return new Promise((resolve) => {
     let settled = false;
@@ -292,9 +345,9 @@ async function forwardToolCall(call, { origin, lookup, signal } = {}) {
     }
 
     timer = setTimeout(() => {
-      finish({ status: 0, body: null, error: 'timeout', message: `No complete response within ${timeoutMs}ms` });
+      finish(timeoutResult);
       req.destroy();
-    }, timeoutMs);
+    }, remainingMs);
 
     if (signal) {
       onAbort = () => {

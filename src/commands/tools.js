@@ -639,6 +639,13 @@ async function toolsCommand(options) {
       fail('Could not reconnect to ModelRiver. Run "modelriver tools" again for a new session.');
     });
 
+    // The API key was revoked, expired or paused, or its owner left the
+    // organization: the server ended this connection and won't give a new one.
+    wsClient.onClient('access_ended', (error) => {
+      relay.abortInFlight();
+      fail(`ModelRiver ended this connection. ${error.reason || error.message}`);
+    });
+
     wsClient.onClient('rejoin_error', (failedTopic, error) => {
       if (failedTopic !== topic) return;
       if (refusalReason(error) === 'unauthorized') {
@@ -740,7 +747,9 @@ async function toolsCommand(options) {
       Logger.warning(`> ${joinHint}`);
     } else if (error.response?.status === 401) {
       Logger.warning('> Check your API key (modelriver login, or --api-key).');
-    } else if (error.response?.status === 403 || error.response?.status === 404) {
+    } else if ((error.response?.status === 403 || error.response?.status === 404) &&
+      String(error.message).startsWith('Failed to open tool session')) {
+      // (A 403 or 404 for the connection itself has its own reason, shown above.)
       Logger.warning('> Hosted tools may not be enabled for this project, or the server does not support CLI tool sessions yet.');
     } else if (error.response?.status === 429) {
       // Either the session limit, or ModelRiver's rate limiter (another body).

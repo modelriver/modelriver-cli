@@ -10,9 +10,9 @@ const { listenCommand } = require('./listen');
 async function forwardCommand(options) {
     const { port, verbose } = options;
 
-    // Get saved configuration
-    const apiKey = config.getApiKey();
-    const forwardUrl = config.getForwardUrl();
+    // Saved configuration, unless -k / --api-url were given
+    const apiKey = options.apiKey || config.getApiKey();
+    let forwardUrl = config.getForwardUrl();
 
     if (!apiKey) {
         Logger.error('No API key configured.');
@@ -27,19 +27,22 @@ async function forwardCommand(options) {
     }
 
     // Check if env var is overriding the config
-    if (process.env.MODELRIVER_API_KEY) {
+    if (process.env.MODELRIVER_API_KEY && !options.apiKey) {
         Logger.warning('NOTICE: Using API key from MODELRIVER_API_KEY environment variable.');
         Logger.warning('This overrides your logged-in user configuration.');
         Logger.warning('Run `unset MODELRIVER_API_KEY` to use your saved login credentials.\n');
     }
 
-    // Extract port from forward URL or use provided port
-    let targetPort = port;
-    if (!targetPort) {
-        targetPort = extractPort(forwardUrl);
+    // --port replaces the saved URL's port; otherwise the URL's own is used
+    let targetPort = port ? Number(port) : null;
+    if (port && (!/^\d+$/.test(String(port)) || targetPort < 1 || targetPort > 65535)) {
+        Logger.error(`Invalid --port "${port}": use a number from 1 to 65535.`);
+        process.exit(1);
     }
-    if (!targetPort) {
-        targetPort = 4000; // Default port
+    if (targetPort) {
+        forwardUrl = withPort(forwardUrl, targetPort);
+    } else {
+        targetPort = extractPort(forwardUrl) || 4000;
     }
 
     Logger.info(`Using saved configuration:`);
@@ -50,13 +53,29 @@ async function forwardCommand(options) {
     // Call listen command with forward options
     await listenCommand({
         apiKey,
-        apiUrl: config.getApiUrl(),
+        apiUrl: options.apiUrl || config.getApiUrl(),
         port: targetPort,
         forwardUrl: forwardUrl,
         forward: true,
         print: true,
         verbose
     });
+}
+
+/**
+ * The URL with its port replaced (a URL without a scheme is taken as http).
+ * @param {string} url
+ * @param {number} port
+ * @returns {string}
+ */
+function withPort(url, port) {
+    try {
+        const parsed = new URL(/^https?:\/\//.test(url) ? url : `http://${url}`);
+        parsed.port = String(port);
+        return parsed.toString();
+    } catch (error) {
+        return url;
+    }
 }
 
 module.exports = { forwardCommand };

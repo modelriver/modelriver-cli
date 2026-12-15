@@ -233,3 +233,35 @@ describe('normalizeWebSocketUrl', () => {
     expect(normalizeWebSocketUrl(undefined)).toBeUndefined();
   });
 });
+
+describe('apiPathFor', () => {
+  const { apiPathFor } = require('./url-helpers');
+
+  it('reads the path whatever its case', () => {
+    const { checkApiUrl } = require('./url-helpers');
+    expect(apiPathFor('http://localhost:8080/V1')).toBe('/v1');
+    expect(apiPathFor('https://ai.example.com/API/V1/')).toBe('/api/v1');
+    expect(checkApiUrl('http://localhost:8080/V1')).toBe('http://localhost:8080');
+  });
+
+  it('uses /v1 for any host but loopback: cloud, staging, self-hosted', () => {
+    expect(apiPathFor('https://api.modelriver.com')).toBe('/v1');
+    expect(apiPathFor('https://staging.modelriver.com')).toBe('/v1');
+    expect(apiPathFor('https://ai.example.com')).toBe('/v1');
+    expect(apiPathFor('https://ai.example.com/')).toBe('/v1');
+  });
+
+  it('uses /api/v1 for a development server on loopback', () => {
+    expect(apiPathFor('http://localhost:4000')).toBe('/api/v1');
+    expect(apiPathFor('http://127.0.0.1:4000')).toBe('/api/v1');
+    expect(apiPathFor('http://[::1]:4000')).toBe('/api/v1');
+  });
+
+  it('takes the path the URL ends with', () => {
+    expect(apiPathFor('http://localhost:8080/v1')).toBe('/v1');
+    expect(apiPathFor('http://localhost:8080/v1/')).toBe('/v1');
+    expect(apiPathFor('https://dev.example.com/api/v1')).toBe('/api/v1');
+    expect(apiPathFor('https://dev.example.com/api')).toBe('/api/v1');
+    expect(apiPathFor('https://ai.example.com/modelriver/v1')).toBe('/v1');
+  });
+});

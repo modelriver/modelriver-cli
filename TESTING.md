@@ -7,6 +7,7 @@ This guide explains how to test the CLI against the live ModelRiver production e
 1. **API Key**: You need a valid API key from [ModelRiver Console](https://console.modelriver.com).
    - Key should start with `mr_live_` or `mr_test_`.
 2. **Node.js 22.12 or later** (`node --version`). CLI 2.0 does not run on older Node.
+3. **A CLI webhook** (for Options A and B): in the console, Webhooks > Create webhook > Webhook Type: **Localhost (CLI)**. `forward` and `listen` only receive events for webhooks of that type, and warn at startup when the project has none.
 
 ## Setup (Terminal 1)
 
@@ -107,7 +108,7 @@ Test a tool server running on your machine with a workflow that has hosted tools
 3. **Terminal 3** - send a request that names the session:
    ```bash
    modelriver trigger --workflow my-tools-workflow \
-     --payload '{"messages":[{"role":"user","content":"Weather in Pune?"}],"tool_route":{"cli_session":"cts_..."}}'
+     --payload '{"messages":[{"role":"user","content":"Weather in Pune?"}],"end_user":{"id":"user_812"},"tool_route":{"cli_session":"cts_..."}}'
    ```
 
 **What happens:**
@@ -120,7 +121,8 @@ Checks worth doing:
 - A tool that sleeps longer than its timeout shows `timeout`; one that returns more than its result size limit shows `too_large`.
 - A tool that returns a non-UTF-8 body (e.g. raw image bytes) sends its status with no body.
 - In a folder with a `.modelriverrc` that sets `api_key`, `modelriver tools` refuses to start unless you pass `--api-key`, set `MODELRIVER_API_KEY`, or have a key in `~/.modelriver/config.json`.
-- Up to 5 connected sessions per API key owner per project. A sixth `modelriver tools` while 5 are connected is refused; disconnected sessions are replaced, oldest first.
+- Up to 5 connected sessions per API key owner per project. Start six with `--new-session` (in six terminals; without it each one rejoins the same saved session): the sixth is refused while 5 are connected. Disconnected sessions are replaced, oldest first.
+- Revoke or pause the API key while `modelriver tools` (or `listen`) runs: it stops with the server's reason (`api_key_revoked`, `api_key_paused`) and exits with code 1. With a second key of yours still running another CLI in the project, that one reconnects on its own, also when you revoke several keys one after another.
 - Restart `modelriver tools` and it rejoins the saved session (ID shown as `cts_…1234`). If the saved session has less than an hour left, it opens a new one instead. When a session reaches its expiry time, the CLI says it expired and exits with code 1.
 - Start several `modelriver tools --new-session` at once (same key and target): `~/.modelriver/tool-sessions.json` stays valid JSON, `0600`, and keeps the newest session.
 - In a folder with a `.modelriverrc` that sets `api_key`, `modelriver login` does not offer that key as the default. After `modelriver login --api-url http://localhost:4000`, commands in that folder use the saved URL.
@@ -131,6 +133,7 @@ Checks worth doing:
 
 - **Login Issues**: If `modelriver forward` fails, try running `modelriver login` again to ensure your key is correct.
 - **Node version**: `SyntaxError` or `ERR_REQUIRE_ESM` means Node is older than 22.12. Upgrade Node.
-- **API URL must use https**: only `localhost`, `127.0.0.1` and `::1` may use `http://`. A `.modelriverrc` in the current directory cannot set `api_url`.
+- **API URL must use https**: only `localhost`, `127.0.0.0/8` and `::1` may use `http://`. A `.modelriverrc` in the current directory cannot set `api_url` or `forward_url`.
+- **Self-hosted**: the CLI calls `<API URL>/v1/...` on any host but localhost. For an install on localhost, pass `--api-url http://localhost:<port>/v1`.
 - **Connection Failed**: Check your internet connection. Ensure `MODELRIVER_API_URL` is NOT set to localhost if testing production (it defaults to production).
 - **No Webhooks**: Ensure the workflow you are triggering actually sends a response/webhook.

@@ -1,6 +1,6 @@
 {
   "name": "@modelriver/cli",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "ModelRiver CLI for testing webhooks, WebSockets and hosted tools from production",
   "main": "src/index.js",
   "bin": {
@@ -33,12 +33,12 @@
     "url": "https://github.com/modelriver/modelriver-cli/issues"
   },
   "dependencies": {
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
     "express": "^5.3.0",
     "ora": "^10.0.0",
-    "ws": "^8.23.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "jest": "^30.5.2"

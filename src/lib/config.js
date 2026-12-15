@@ -1,13 +1,15 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { stripApiPath } = require('../utils/url-helpers');
 
 const DEFAULT_API_URL = 'https://api.modelriver.com';
 const CONFIG_DIR_MODE = 0o700;
 const CONFIG_FILE_MODE = 0o600;
 // Keys a .modelriverrc in the current directory may not set. A checked-out
-// repository could otherwise send your API key to a server of its choosing.
-const LOCAL_RC_FORBIDDEN_KEYS = ['api_url', 'api-url'];
+// repository could otherwise send your API key to a server of its choosing
+// (api_url), or your project's webhook payloads (forward_url).
+const LOCAL_RC_FORBIDDEN_KEYS = ['api_url', 'api-url', 'forward_url', 'forward-url'];
 
 class Config {
   constructor() {
@@ -31,35 +33,30 @@ class Config {
     return null;
   }
 
+  /**
+   * <config dir>/config.json (what `modelriver login` saved), with a
+   * .modelriverrc in the current directory on top: the rc's keys win, except
+   * the ones it may not set. A folder with an rc still uses the saved login.
+   * @returns {object}
+   */
   loadConfig() {
-    if (!this.configFile) {
-      return {};
+    const home = readJsonObject(this.getHomeConfigPath());
+    const localPath = this.getLocalRcPath();
+    const local = readJsonObject(localPath);
+
+    const ignored = LOCAL_RC_FORBIDDEN_KEYS.filter((key) => key in local);
+    if (ignored.length > 0) {
+      for (const key of ignored) delete local[key];
+      this.ignoredLocalKeys = ignored;
+      console.warn(
+        `⚠ Ignoring ${ignored.join(', ')} in ${localPath}: a .modelriverrc in the current ` +
+        'directory may not change the API URL or where webhooks are forwarded. ' +
+        'Use --api-url / MODELRIVER_API_URL, or MODELRIVER_FORWARD_URL / modelriver login, instead.'
+      );
     }
 
-    let loaded;
-    try {
-      const content = fs.readFileSync(this.configFile, 'utf8');
-      loaded = JSON.parse(content);
-    } catch (error) {
-      return {};
-    }
-    if (!loaded || typeof loaded !== 'object' || Array.isArray(loaded)) {
-      return {};
-    }
-
-    if (this.configFile === this.getLocalRcPath()) {
-      const ignored = LOCAL_RC_FORBIDDEN_KEYS.filter((key) => key in loaded);
-      if (ignored.length > 0) {
-        for (const key of ignored) delete loaded[key];
-        this.ignoredLocalKeys = ignored;
-        console.warn(
-          `⚠ Ignoring ${ignored.join(', ')} in ${this.configFile}: a .modelriverrc in the current ` +
-          'directory may not change the API URL. Use --api-url or MODELRIVER_API_URL instead.'
-        );
-      }
-    }
-
-    return loaded;
+    this.localConfig = local;
+    return { ...home, ...local };
   }
 
   getLocalRcPath() {
@@ -112,8 +109,8 @@ class Config {
    * @returns {string|null}
    */
   getLocalRcApiKey() {
-    if (this.configFile !== this.getLocalRcPath()) return null;
-    const key = this.config.api_key || this.config['api-key'];
+    const local = this.localConfig || {};
+    const key = local.api_key || local['api-key'];
     return typeof key === 'string' && key.trim() ? key.trim() : null;
   }
 
@@ -172,7 +169,8 @@ class Config {
   }
 
   getWebSocketUrl() {
-    const apiUrl = this.getApiUrl();
+    // Without the API path a saved URL may end in (/v1, /api/v1)
+    const apiUrl = stripApiPath(this.getApiUrl());
     // Convert http:// to ws:// and https:// to wss://
     if (apiUrl.startsWith('https://')) {
       return apiUrl.replace('https://', 'wss://');
@@ -241,9 +239,9 @@ class Config {
       throw error;
     }
 
-    // Reload config
-    this.configFile = configPath;
-    this.config = mergedConfig;
+    // Reload config (a .modelriverrc in the current directory still applies on top)
+    this.configFile = this.findConfigFile();
+    this.config = this.loadConfig();
   }
 
   /**
@@ -254,6 +252,21 @@ class Config {
   save(key, value) {
     const configKey = key.replace(/-/g, '_');
     this.saveConfig({ [configKey]: value });
+  }
+}
+
+/**
+ * A JSON object read from a file, or {} when the file is missing, unreadable
+ * or not an object.
+ * @param {string} file
+ * @returns {object}
+ */
+function readJsonObject(file) {
+  try {
+    const loaded = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return loaded && typeof loaded === 'object' && !Array.isArray(loaded) ? loaded : {};
+  } catch (error) {
+    return {};
   }
 }
 

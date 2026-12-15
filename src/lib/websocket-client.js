@@ -1,5 +1,6 @@
 const WebSocket = require('ws');
 const { checkWebSocketUrl } = require('../utils/url-helpers');
+const { plainText } = require('../utils/tool-approvals');
 
 class WebSocketClient {
   constructor(websocketUrl, token, verbose = false) {
@@ -128,7 +129,12 @@ class WebSocketClient {
               this.channel = channelName;
               resolve(msg.payload);
             } else {
-              reject(new Error(`Failed to join channel: ${msg.payload.response || 'Unknown error'}`));
+              const response = msg.payload && msg.payload.response;
+              // The server refuses with a map such as {reason: "unauthorized_channel"}
+              const reason = typeof response === 'string'
+                ? response
+                : (response && (response.reason || response.message)) || (response ? JSON.stringify(response) : 'Unknown error');
+              reject(new Error(`Failed to join channel: ${plainText(reason)}`));
             }
           }
         } catch (error) {

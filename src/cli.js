@@ -80,13 +80,13 @@ function createProgram(actions = defaultActions()) {
     .action((options) => actions.listen({ ...options, ...api(options) }));
 
   // Forward command with alias 'f' - simplified webhook forwarding
-  program
+  withApiOptions(program
     .command('forward')
     .alias('f')
-    .description('Forward webhooks using saved configuration (shortcut for listen --forward --print)')
-    .option('-p, --port <port>', 'Override target port')
+    .description('Forward webhooks using saved configuration (shortcut for listen --forward --print)'))
+    .option('-p, --port <port>', 'Override the port of the saved forward URL')
     .option('-v, --verbose', 'Verbose output')
-    .action((options) => actions.forward(options));
+    .action((options) => actions.forward({ ...options, ...api(options) }));
 
   // WebSocket command with alias 'ws'
   withApiOptions(program

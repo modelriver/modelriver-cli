@@ -11,6 +11,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { fileURLToPath } = require('url');
 
 // A Jest worker runs this file once per test file, and core modules are
 // shared, so os.homedir() may already be the guard from an earlier run.
@@ -46,7 +47,8 @@ function isInsideRealConfigDir(p) {
   if (typeof p !== 'string' && !Buffer.isBuffer(p) && !(p instanceof URL)) return false;
   let resolved;
   try {
-    resolved = path.resolve(p instanceof URL ? p.pathname : String(p));
+    // fileURLToPath decodes %20 and handles Windows drive letters; .pathname doesn't
+    resolved = path.resolve(p instanceof URL ? fileURLToPath(p) : String(p));
   } catch (error) {
     return false;
   }
